@@ -52,6 +52,8 @@ public:
 	VoidObject( uintptr_t data = 0 ); // inits to 0; if the value passed is 0
 
 	static void Init( Isolate *isolate );
+	static VoidObject *Unwrap( Isolate *isolate, Local<Value> v );
+	static VoidObject *Unwrap( Local<Value> v );
 	static void New( const FunctionCallbackInfo<Value>& args );
 	static void wrapSelf( Isolate* isolate, VoidObject *_this, Local<Object> into );
 	static void releaseSelf( VoidObject *_this );
@@ -136,6 +138,9 @@ public:
 	PopupObject();
 	~PopupObject();
 
+	static PopupObject *Unwrap( Isolate *isolate, Local<Value> v );
+	static PopupObject *Unwrap( Local<Value> v );
+
 	static void wrapSelf( Isolate* isolate, PopupObject *_this, Local<Object> into );
 
 	static void NewPopup( const FunctionCallbackInfo<Value>& args );
@@ -154,6 +159,9 @@ public:
 
 	ListboxItemObject();
 	~ListboxItemObject();
+
+	static ListboxItemObject *Unwrap( Isolate *isolate, Local<Value> v );
+	static ListboxItemObject *Unwrap( Local<Value> v );
 
 	static void New( const FunctionCallbackInfo<Value>& args );
 	//static void Value( const FunctionCallbackInfo<Value>& args );
@@ -216,6 +224,13 @@ public:
 		unsigned tree : 1; // track state of listbox is tree-list
 	} flags;
 public:
+
+	// Checked unwrap; NULL if the value is not a control. A ControlObject is
+	// reachable through two templates -- Frame and Control -- so membership of
+	// either counts, which is the test that getControlColor/setControlColor
+	// used to spell out by hand.
+	static ControlObject *Unwrap( Isolate *isolate, Local<Value> v );
+	static ControlObject *Unwrap( Local<Value> v );
 
 	static void Init( Local<Object> exports );
 	static void sigint( Isolate *isolate );

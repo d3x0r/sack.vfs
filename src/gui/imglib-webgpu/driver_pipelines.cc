@@ -678,13 +678,25 @@ WGPUTexture webgpu_image_ensure_src_texture( Image src )
 		td.size.width    = want_w;
 		td.size.height   = want_h;
 		td.size.depthOrArrayLayers = 1;
-		td.format        = l.surface_format_;   // matches swapchain
+		// RGBA, NOT the swapchain format.
+		//
+		// This describes the bytes we upload, which come straight out of a
+		// decoded Image -- and the decoders now always produce RGB, because
+		// sack_image_module sets bGLColorMode to GL mode before every load.
+		//
+		// It used to take the swapchain's format, which worked only because two
+		// independent platform splits happened to agree: decode produced BGR on
+		// Windows and the swapchain was BGRA there, RGB and RGBA elsewhere. Tie
+		// the upload format to the decode order instead -- a sampled texture's
+		// format has no reason to match the render target's, and the swapchain
+		// stays BGRA8Unorm on Windows for presentation either way.
+		td.format        = WGPUTextureFormat_RGBA8Unorm;
 		td.mipLevelCount = 1;
 		td.sampleCount   = 1;
 		pi->src_texture_ = wgpuDeviceCreateTexture( l.device_, &td );
 
 		WGPUTextureViewDescriptor vd = {};
-		vd.format          = l.surface_format_;
+		vd.format          = WGPUTextureFormat_RGBA8Unorm;
 		vd.dimension       = WGPUTextureViewDimension_2D;
 		vd.mipLevelCount   = 1;
 		vd.arrayLayerCount = 1;

@@ -275,7 +275,7 @@ static Local<Value> ProcessEvent( Isolate* isolate, struct event *evt, RenderObj
 			Local<Object> img= ImageObject::NewImage(isolate, GetDisplayImage(r->r), TRUE);
 			r->surface.Reset(isolate, img);
 			if (r->has_webgpu_context) {
-				ImageObject* io = ImageObject::Unwrap<ImageObject>(img);
+				ImageObject* io = ImageObject::Unwrap(isolate, img);
 				io->pii = render_global.pri_gpu_image;
 			}
 		}

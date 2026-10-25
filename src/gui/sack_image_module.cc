@@ -59,6 +59,27 @@ static struct imageLocal {
 	SFTFont fontResult;
 }imageLocal;
 
+// Checked unwraps. Each is the one place that knows which template belongs to
+// which class; everything else just tests the result for NULL.
+ImageObject *ImageObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	return unwrapInstance<ImageObject>( isolate, v, getConstructors( isolate )->ImageObject_tpl );
+}
+ImageObject *ImageObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+FontObject *FontObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	return unwrapInstance<FontObject>( isolate, v, getConstructors( isolate )->FontObject_tpl );
+}
+FontObject *FontObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+ColorObject *ColorObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	return unwrapInstance<ColorObject>( isolate, v, getConstructors( isolate )->ColorObject_tpl );
+}
+ColorObject *ColorObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+
 static Local<Object> makeColor( Isolate *isolate, CDATA color ) {
 	Local<Value> argv[1] = { Uint32::New( isolate, color ) };
 	class constructorSet* c = getConstructors( isolate );
@@ -84,7 +105,7 @@ static void imageAsyncmsg_( v8::Isolate* isolate, Local<Context> context, class 
 		Local<Function> cb = Local<Function>::New( isolate, c->fontResult );
 		Local<Function> cons = Local<Function>::New( isolate, c->FontObject_constructor );
 		Local<Object> result = cons->NewInstance( isolate->GetCurrentContext(), 0, NULL ).ToLocalChecked();
-		FontObject *fo = FontObject::Unwrap<FontObject>( result );
+		FontObject *fo = FontObject::Unwrap( isolate, result );
 		//FRACTION one = { 1,1 };
 		fo->font = imageLocal.fontResult;
 
@@ -263,6 +284,7 @@ void ImageObject::Init( Local<Object> exports ) {
 	c->ColorObject_constructor.Reset( isolate, colorTemplate->GetFunction(context).ToLocalChecked() );
 
 
+	c->FontObject_tpl.Reset( isolate, fontTemplate );
 	c->FontObject_constructor.Reset( isolate, fontTemplate->GetFunction(context).ToLocalChecked() );
 	SET_READONLY( imageTemplate->GetFunction(context).ToLocalChecked(), "Font", fontTemplate->GetFunction(context).ToLocalChecked() );
 	SET_READONLY_METHOD( fontTemplate->GetFunction(context).ToLocalChecked(), "dialog", pickFont );
@@ -417,8 +439,8 @@ void ImageObject::setInverted(const FunctionCallbackInfo<Value>& args) {
 
 void ImageObject::getHeight( const FunctionCallbackInfo<Value>&  args ) {
 	Isolate* isolate = args.GetIsolate();
-  class constructorSet* c = getConstructors( isolate );
-  Local<FunctionTemplate> tpl = c->ImageObject_tpl.Get( isolate );
+	class constructorSet* c = getConstructors( isolate );
+	Local<FunctionTemplate> tpl = c->ImageObject_tpl.Get( isolate );
 	if( tpl->HasInstance( args.This() ) ) {
 		ImageObject *obj = ObjectWrap::Unwrap<ImageObject>( args.This() );
 		if( obj->image )
@@ -426,26 +448,49 @@ void ImageObject::getHeight( const FunctionCallbackInfo<Value>&  args ) {
 	}
 }
 
+// Byte order the DECODERS write into memory: 0 = native/BGR (the order a
+// Windows GDI 32bpp DIB wants), 1 = GL/hardware RGB.
+//
+// It is a volatile int inside the image interface, read per-decode by whichever
+// loader DecodeMemoryToImage dispatches to on the content bytes (ImagePngFile
+// and friends -- note PngImageFile is the ENCODER and does not consult it at
+// all). So it has to be set before each load rather than once at startup:
+// anything else sharing the process may have moved it in between.
+//
+// GL mode unconditionally. The compiled-in default splits on platform -- 1
+// under _OPENGL_DRIVER, 0 otherwise -- which pairs with how each platform
+// presents: a Windows GDI layered window blits an HBITMAP and needs BGR, while
+// puregl2/Wayland hand bytes to the GPU and want RGB. This addon presents
+// through the GPU, so there is no HBITMAP in the path and nothing wants native
+// order.
+//
+// The consequence is deliberate and it is not local: imageSurface() now yields
+// RGBA on every platform instead of BGRA-on-Windows. Anything that was
+// compensating for the Windows order -- a swizzle in a shader, a channel flip
+// when copying pixels out -- is now wrong and has to drop it. See also the
+// image texture format in imglib-webgpu/driver_pipelines.cc, which still takes
+// its format from the swapchain (BGRA on Windows) rather than from this flag.
+static void setLoadColorMode( void ) {
+	if( !g.pii ) g.pii = GetImageInterface();
+	if( g.pii && g.pii->bGLColorMode )
+		g.pii->bGLColorMode[0] = 1;
+}
+
 ImageObject::ImageObject( uint8_t *buf, size_t len ) {
+	setLoadColorMode();
 	image = DecodeMemoryToImage( buf, len );
-	jpegQuality = 78;
-	pii = NULL;
 }
 
 ImageObject::ImageObject( const char *filename )  {
-   image = LoadImageFile( filename );
-   jpegQuality = 78;
-   pii = NULL;
+	setLoadColorMode();
+	image = LoadImageFile( filename );
 }
 
 ImageObject::ImageObject( Image image ) {
 	this->image = image;
-	jpegQuality = 78;
-	pii = NULL;
 }
 
 ImageObject::ImageObject( int x, int y, int w, int h, ImageObject * within )  {
-	jpegQuality = 78;
 	// Inherit pii from the container — a sub-image on a webgpu-backed
 	// surface should itself be webgpu-backed. (Top-level images default
 	// to NULL = global interface.)
@@ -475,7 +520,6 @@ void ImageObject::New( const FunctionCallbackInfo<Value>& args ) {
 	if( args.IsConstructCall() ) {
 
 		int x = 0, y = 0, w = 1024, h = 768;
-		Local<Object> parentImage;
 		ImageObject *parent = NULL;
 		char *filename = NULL;
 		ImageObject* obj = NULL;
@@ -519,8 +563,7 @@ void ImageObject::New( const FunctionCallbackInfo<Value>& args ) {
 				h = (int)args[1]->NumberValue(context).ToChecked();
 			}
 			if( argc > 2 ) {
-				parentImage = args[2]->ToObject( context).ToLocalChecked();
-				parent = ObjectWrap::Unwrap<ImageObject>( parentImage );
+				parent = ImageObject::Unwrap( isolate, args[2] );
 			}
 			if( argc > 3 ) {
 				x = (int)args[3]->NumberValue(context).ToChecked();
@@ -565,7 +608,8 @@ void ImageObject::NewSubImage( const FunctionCallbackInfo<Value>& args ) {
 		int arg_ofs = 0;
 		if( argc > 0 ) {
 			if( args[0]->IsObject() ) {
-				parent = ObjectWrap::Unwrap<ImageObject>( args[0]->ToObject( context).ToLocalChecked() );
+				ImageObject *argParent = ImageObject::Unwrap( isolate, args[0] );
+				if( argParent ) parent = argParent;
 				arg_ofs = 1;
 			}
 		if( (argc+arg_ofs) > 0 )
@@ -644,7 +688,6 @@ ImageObject * ImageObject::MakeNewImage( Isolate*isolate, Image image, LOGICAL e
 
 void ImageObject::reset( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
-	Local<Context> context = isolate->GetCurrentContext();
 	ImageObject *io = ObjectWrap::Unwrap<ImageObject>( args.This() );
 	PIMAGE_INTERFACE pii = IMG_INTF(io);
 	// Prefer the dedicated ResetImageBuffers entry — for the webgpu
@@ -667,8 +710,8 @@ void ImageObject::fill( const FunctionCallbackInfo<Value>& args ) {
 	int x = 0, y = 0, w = io->image->width, h = io->image->height, c = BASE_COLOR_BLACK;
 	if( argc == 1 ) {
 		if( args[0]->IsObject() ) {
-			ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[0]->ToObject( context).ToLocalChecked() );
-			c = co->color;
+			ColorObject *co = ColorObject::Unwrap( isolate, args[0] );
+			if( co ) c = co->color;
 		} else if( args[0]->IsUint32() )
 			c = (int)args[0]->Uint32Value(context).ToChecked();
 		else if( args[0]->IsNumber() )
@@ -694,8 +737,8 @@ void ImageObject::fill( const FunctionCallbackInfo<Value>& args ) {
 		}
 		if( argc > 4 ) {
 			if( args[4]->IsObject() ) {
-				ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[4]->ToObject( context).ToLocalChecked() );
-				c = co->color;
+				ColorObject *co = ColorObject::Unwrap( isolate, args[4] );
+				if( co ) c = co->color;
 			} else if( args[4]->IsUint32() )
 				c = (int)args[4]->Uint32Value(context).ToChecked();
 			else if( args[4]->IsNumber() )
@@ -735,23 +778,20 @@ void ImageObject::text( const FunctionCallbackInfo<Value>& args ) {
 
 	if( argc > 3 ) {
 		if( args[ 3 ]->IsObject() ) {
-			Local<Object> co = args[ 3 ]->ToObject( context ).ToLocalChecked();
-			ColorObject *cobj = ObjectWrap::Unwrap<ColorObject>( co );
-			color = cobj->color;
+			ColorObject *cobj = ColorObject::Unwrap( isolate, args[ 3 ] );
+			if( cobj ) color = cobj->color;
 		} else {
 			color = (CDATA)args[ 3 ]->Uint32Value( context ).FromMaybe( color );
 		}
 	}
-	if( argc > 4 && args[ 4 ]->IsObject() ) {
-		Local<Object> fo = args[ 4 ]->ToObject( context ).ToLocalChecked();
-		FontObject *fobj = ObjectWrap::Unwrap<FontObject>( fo );
+	if( argc > 4 ) {
+		FontObject *fobj = FontObject::Unwrap( isolate, args[ 4 ] );
 		if( fobj ) font = fobj->font;
 	}
 	if( argc > 5 ) {
 		if( args[ 5 ]->IsObject() ) {
-			Local<Object> bo = args[ 5 ]->ToObject( context ).ToLocalChecked();
-			ColorObject *bobj = ObjectWrap::Unwrap<ColorObject>( bo );
-			background = bobj->color;
+			ColorObject *bobj = ColorObject::Unwrap( isolate, args[ 5 ] );
+			if( bobj ) background = bobj->color;
 		} else {
 			background = (CDATA)args[ 5 ]->Uint32Value( context ).FromMaybe( background );
 		}
@@ -786,8 +826,8 @@ void ImageObject::fillOver( const FunctionCallbackInfo<Value>& args ) {
 	}
 	if( argc > 4 ) {
 		if( args[4]->IsObject() ) {
-			ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[4]->ToObject( context).ToLocalChecked() );
-			c = co->color;
+			ColorObject *co = ColorObject::Unwrap( isolate, args[4] );
+			if( co ) c = co->color;
 		}
 		else if( args[4]->IsUint32() )
 			c = (int)args[4]->Uint32Value(context).ToChecked();
@@ -810,8 +850,8 @@ void ImageObject::plot( const FunctionCallbackInfo<Value>& args ) {
 	}
 	if( argc > 2 ) {
 		if( args[2]->IsObject() ) {
-			ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[2]->ToObject( context).ToLocalChecked() );
-			c = co->color;
+			ColorObject *co = ColorObject::Unwrap( isolate, args[2] );
+			if( co ) c = co->color;
 		}
 		else if( args[2]->IsUint32() )
 			c = (int)args[2]->Uint32Value(context).ToChecked();
@@ -835,8 +875,8 @@ void ImageObject::plotOver( const FunctionCallbackInfo<Value>& args ) {
 	}
 	if( argc > 2 ) {
 		if( args[2]->IsObject() ) {
-			ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[2]->ToObject( context).ToLocalChecked() );
-			c = co->color;
+			ColorObject *co = ColorObject::Unwrap( isolate, args[2] );
+			if( co ) c = co->color;
 		}
 		else if( args[2]->IsUint32() )
 			c = (int)args[2]->Uint32Value(context).ToChecked();
@@ -866,8 +906,8 @@ void ImageObject::line( const FunctionCallbackInfo<Value>& args ) {
 	}
 	if( argc > 4 ) {
 		if( args[4]->IsObject() ) {
-			ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[4]->ToObject( context).ToLocalChecked() );
-			c = co->color;
+			ColorObject *co = ColorObject::Unwrap( isolate, args[4] );
+			if( co ) c = co->color;
 		}
 		else if( args[4]->IsUint32() )
 			c = (int)args[4]->Uint32Value(context).ToChecked();
@@ -902,8 +942,8 @@ void ImageObject::lineOver( const FunctionCallbackInfo<Value>& args ) {
 	}
 	if( argc > 4 ) {
 		if( args[4]->IsObject() ) {
-			ColorObject *co = ObjectWrap::Unwrap<ColorObject>( args[4]->ToObject( context).ToLocalChecked() );
-			c = co->color;
+			ColorObject *co = ColorObject::Unwrap( isolate, args[4] );
+			if( co ) c = co->color;
 		}
 		else if( args[4]->IsUint32() )
 			c = (int)args[4]->Uint32Value(context).ToChecked();
@@ -931,9 +971,9 @@ void ImageObject::putImage( const FunctionCallbackInfo<Value>& args ) {
 	int x = 0, y = 0, xAt = 0, yAt = 0;
 	int w = io->image->width, h = io->image->height;
 	if( argc > 0 ) {
-		ii = ObjectWrap::Unwrap<ImageObject>( args[0]->ToObject( context).ToLocalChecked() );
+		ii = ImageObject::Unwrap( isolate, args[0] );
 		if( !ii || !ii->image ) {
-			lprintf( "Bad First paraemter, must be an image to put?" );
+			lprintf( "Bad First parameter, must be an image to put? got a non Image" );
 			return;
 		}
 		else {
@@ -942,7 +982,7 @@ void ImageObject::putImage( const FunctionCallbackInfo<Value>& args ) {
 		}
 	}
 	else {
-		lprintf("Bad First paraemter, must be an image to put?");
+		lprintf("Bad First parameter, must be an image to put? not enough arguments" );
 		// throw error ?
 		return;
 	}
@@ -1010,7 +1050,11 @@ void ImageObject::putImageOver( const FunctionCallbackInfo<Value>& args ) {
 	int argc = args.Length();
 	int x = 0, y = 0, xAt, yAt, w, h;
 	if( argc > 0 ) {
-		ii = ObjectWrap::Unwrap<ImageObject>( args[0]->ToObject( context).ToLocalChecked() );
+		ii = ImageObject::Unwrap( isolate, args[0] );
+		if( !ii || !ii->image ) {
+			lprintf( "Bad first parameter, must be an image to put" );
+			return;
+		}
 	}
 	if( argc > 1 ) {
 		x = (int)args[1]->NumberValue(context).ToChecked();
@@ -1078,7 +1122,7 @@ void ImageObject::putImageMultiShaded( const FunctionCallbackInfo<Value>& args )
 	int x = 0, y= 0, xAt, yAt;
 	int w, h;
 	if( argc > 3 ) {
-		ii = ObjectWrap::Unwrap<ImageObject>( args[0]->ToObject( context).ToLocalChecked() );
+		ii = ImageObject::Unwrap( isolate, args[0] );
 		if( !ii || !ii->image ) {
 			lprintf( "Bad First paraemter, must be an image to put?" );
 			return;
@@ -1357,7 +1401,7 @@ void ColorObject::New( const FunctionCallbackInfo<Value>& args ) {
 		ColorObject* obj;
 		if( argc == 1 ) {
 			if( args[0]->IsObject() ) {
-				Local<Object> o = args[0]->ToObject( context).ToLocalChecked();
+				Local<Object> o = args[0].As<Object>();  // IsObject() tested above
 				r = (int)o->Get( context, localStringExternal( isolate, "r" ) ).ToLocalChecked()->NumberValue(context).ToChecked();
 				grn = (int)o->Get( context, localStringExternal( isolate, "g" ) ).ToLocalChecked()->NumberValue(context).ToChecked();
 				b = (int)o->Get( context, localStringExternal( isolate, "b" ) ).ToLocalChecked()->NumberValue(context).ToChecked();

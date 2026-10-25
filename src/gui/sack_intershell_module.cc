@@ -803,30 +803,27 @@ void InterShellObject::setStyle( const FunctionCallbackInfo<Value>& args ) {
 }
 void InterShellObject::setTextColor( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
-	Local<Context> context = isolate->GetCurrentContext();
-
 	is_control *obj = ObjectWrap::Unwrap<is_control>( args.This() );
-	ColorObject *color = ObjectWrap::Unwrap<ColorObject>( args[0]->ToObject(context).ToLocalChecked() );
+	ColorObject *color = ColorObject::Unwrap( isolate, args[0] );
+	if( !color ) return;
 	InterShell_SetButtonColor( obj->button, color->color, 0 );
 
 	args.GetReturnValue().Set( True( isolate ) );
 }
 void InterShellObject::setBackground( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
-	Local<Context> context = isolate->GetCurrentContext();
-
 	is_control *obj = ObjectWrap::Unwrap< is_control>( args.This() );
-	ColorObject *color = ObjectWrap::Unwrap<ColorObject>( args[0]->ToObject(context).ToLocalChecked() );
+	ColorObject *color = ColorObject::Unwrap( isolate, args[0] );
+	if( !color ) return;
 	InterShell_SetButtonColor( obj->button, color->color, 0 );
 
 	args.GetReturnValue().Set( True( isolate ) );
 }
 void InterShellObject::setSecondary( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
-	Local<Context> context = isolate->GetCurrentContext();
-
 	is_control *obj = ObjectWrap::Unwrap< is_control>( args.This() );
-	ColorObject *color = ObjectWrap::Unwrap<ColorObject>( args[0]->ToObject(context).ToLocalChecked() );
+	ColorObject *color = ColorObject::Unwrap( isolate, args[0] );
+	if( !color ) return;
 	InterShell_SetButtonColor( obj->button, color->color, 0 );
 
 	args.GetReturnValue().Set( True( isolate ) );

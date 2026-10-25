@@ -363,6 +363,7 @@ class constructorSet {
 	LOGICAL fontAsyncActive;
 	uv_async_t fontAsync; // keep this instance around for as long as we might need to do the periodic callback
 	Persistent<Function> FontObject_constructor;
+	Persistent<FunctionTemplate> FontObject_tpl;
 	LOGICAL colorAsyncActive;
 	uv_async_t colorAsync; // keep this instance around for as long as we might need to do the periodic callback
 	Persistent<Function> ColorObject_constructor;
@@ -390,11 +391,14 @@ class constructorSet {
 	v8::Persistent<v8::FunctionTemplate> ControlObject_listItemTemplate;
 
 	Persistent<Function> PopupObject_constructor;
+	Persistent<FunctionTemplate> PopupObject_tpl;
 	Persistent<Function> ListboxItemObject_constructor;
 	Persistent<Function> MenuItemObject_constructor;
 
 	v8::Persistent<v8::Function> VoidObject_constructor;   // generic void constructor
+	v8::Persistent<v8::FunctionTemplate> VoidObject_tpl;
 	v8::Persistent<v8::Function> VoidObject_constructor2;   // object color interface accessors
+	v8::Persistent<v8::FunctionTemplate> VoidObject_tpl2;
 
 	v8::Persistent<v8::Function> RenderObject_constructor;
 	v8::Persistent<v8::Function> RenderObject_constructor2;
@@ -444,6 +448,40 @@ class constructorSet {
 };
 class constructorSet * getConstructors( Isolate *isolate );
 class constructorSet* getConstructorsByThread( void );
+
+// Unwrap a JS value that is supposed to be an instance of a wrapped class,
+// returning NULL instead of misbehaving when it is not. Classes expose this
+// as their own static Unwrap(), so a call site reads
+//
+//     ImageObject *ii = ImageObject::Unwrap( isolate, args[0] );
+//     if( !ii ) { ...; return; }
+//
+// which is shorter than the unchecked form it replaces, and the only
+// discipline it asks for is testing the result.
+//
+// What each step is for, since the unchecked form fails in three different
+// ways and only the first is loud:
+//   - ToObject() on undefined/null THROWS. Code that then calls
+//     ToLocalChecked() aborts the process; code that checks IsEmpty() and
+//     returns leaves the exception scheduled on the isolate, so the next
+//     unrelated MaybeLocal comes back empty and aborts somewhere else. A
+//     test rather than a conversion raises nothing to leave behind.
+//   - ToObject() on a primitive does not throw, it BOXES. `img.put(5)` would
+//     hand ObjectWrap::Unwrap a Number object and it would read an internal
+//     field that is not there.
+//   - IsObject() is true for {}, and HasInstance is what separates "some
+//     object" from "one of ours". Without it, passing a ColorObject where an
+//     ImageObject is expected reinterprets one struct as the other: no
+//     abort, no log, just the wrong memory.
+template<class T>
+static inline T* unwrapInstance( Isolate *isolate, Local<Value> v
+                               , Persistent<FunctionTemplate> &tpl ) {
+	if( v.IsEmpty() || !v->IsObject() ) return NULL;
+	if( tpl.IsEmpty() ) return NULL;  // class not initialized yet
+	Local<Object> o = v.As<Object>(); // cast; ToObject() would convert
+	if( !tpl.Get( isolate )->HasInstance( o ) ) return NULL;
+	return node::ObjectWrap::Unwrap<T>( o );
+}
 
 class SackTask : public Runnable {
 	void Run() {

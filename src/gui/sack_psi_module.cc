@@ -138,7 +138,7 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		if( psiLocal.pendingRegistration ) {
 
 			Local<Object> object = ControlObject::NewWrappedControl( isolate, evt->data.pc );
-			ControlObject *control = ControlObject::Unwrap<ControlObject>( object );
+			ControlObject *control = ControlObject::Unwrap( isolate, object );
 			control->registration = psiLocal.pendingRegistration;
 			ControlObject **me = ControlData( ControlObject **, evt->data.pc );
 			if( me )
@@ -154,7 +154,7 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		}
 		else {
 			Local<Object> object = ControlObject::NewWrappedControl( isolate, evt->data.pc );
-			ControlObject *control = ControlObject::Unwrap<ControlObject>( object );
+			ControlObject *control = ControlObject::Unwrap( isolate, object );
 			if( control->registration ) {
 				Local<Function> cb = Local<Function>::New( isolate, control->registration->cbInitEvent );
 				Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).ToLocalChecked();
@@ -432,6 +432,43 @@ VoidObject::VoidObject( uintptr_t data ) {
 	this->data = data;
 }
 
+// Checked unwraps; see unwrapInstance() in global.h. A ControlObject answers
+// to two templates, so it needs both tried rather than the single-template
+// helper.
+ControlObject *ControlObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	class constructorSet *c = getConstructors( isolate );
+	ControlObject *o = unwrapInstance<ControlObject>( isolate, v, c->ControlObject_controlTemplate );
+	if( !o ) o = unwrapInstance<ControlObject>( isolate, v, c->ControlObject_frameTemplate );
+	return o;
+}
+ControlObject *ControlObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+ListboxItemObject *ListboxItemObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	return unwrapInstance<ListboxItemObject>( isolate, v
+		, getConstructors( isolate )->ControlObject_listItemTemplate );
+}
+ListboxItemObject *ListboxItemObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+// Two templates, like ControlObject: the plain void* wrapper and the colour
+// accessor object built from VoidObject_constructor2. Both wrap a VoidObject.
+VoidObject *VoidObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	class constructorSet *c = getConstructors( isolate );
+	VoidObject *o = unwrapInstance<VoidObject>( isolate, v, c->VoidObject_tpl );
+	if( !o ) o = unwrapInstance<VoidObject>( isolate, v, c->VoidObject_tpl2 );
+	return o;
+}
+VoidObject *VoidObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+PopupObject *PopupObject::Unwrap( Isolate *isolate, Local<Value> v ) {
+	return unwrapInstance<PopupObject>( isolate, v, getConstructors( isolate )->PopupObject_tpl );
+}
+PopupObject *PopupObject::Unwrap( Local<Value> v ) {
+	return Unwrap( Isolate::GetCurrent(), v );
+}
+
 void VoidObject::Init( Isolate *isolate ) {
 	Local<Context> context = isolate->GetCurrentContext();
 	Local<FunctionTemplate> voidTemplate;
@@ -439,6 +476,7 @@ void VoidObject::Init( Isolate *isolate ) {
 	voidTemplate = FunctionTemplate::New( isolate, New );
 	voidTemplate->SetClassName( localStringExternal( isolate, "void*" ) );
 	voidTemplate->InstanceTemplate()->SetInternalFieldCount( 1 ); // 1 internal field for wrap
+	c->VoidObject_tpl.Reset( isolate, voidTemplate );
 	c->VoidObject_constructor.Reset( isolate, voidTemplate->GetFunction(context).ToLocalChecked() );
 }
 void VoidObject::New( const FunctionCallbackInfo<Value>& args ) {
@@ -470,7 +508,7 @@ static void newBorder( const FunctionCallbackInfo<Value>& args ) {
 		class constructorSet* c = getConstructors( isolate );
 		Local<Function> cons = Local<Function>::New( isolate, c->VoidObject_constructor );
 		Local<Object> borderObj = cons->NewInstance( isolate->GetCurrentContext(), 0, NULL ).ToLocalChecked();
-		VoidObject *v = VoidObject::Unwrap<VoidObject>( borderObj );
+		VoidObject *v = VoidObject::Unwrap( isolate, borderObj );
 		Image image = NULL;
 		int32_t width = 256, height = 255;
 		int32_t anchors = 0;
@@ -514,7 +552,7 @@ static int CPROC CustomDefaultInit( PSI_CONTROL pc ) {
 			MakePSIEvent( NULL, true, Event_Control_Create, pc );
 	} else {
 		Local<Object> object = ControlObject::NewWrappedControl( isolate, pc );
-		ControlObject *control = ControlObject::Unwrap<ControlObject>( object );
+		ControlObject *control = ControlObject::Unwrap( isolate, object );
 		AddLink( &psiLocal.controls, control );
 	}
 	return 1;
@@ -611,7 +649,7 @@ void AddControlColors( Isolate *isolate, Local<Object> control, ControlObject *c
 	class constructorSet* c = getConstructors( isolate );
 	Local<Function> cons = Local<Function>::New( isolate, c->VoidObject_constructor2 );
 	Local<Object> colors = cons->NewInstance( isolate->GetCurrentContext(), 0, NULL ).ToLocalChecked();
-	VoidObject *v = VoidObject::Unwrap<VoidObject>( colors );
+	VoidObject *v = VoidObject::Unwrap( isolate, colors );
 	v->data = (uintptr_t)color;
 	SET_READONLY( control, "color", colors );
 }
@@ -620,7 +658,7 @@ void DeleteControlColors( Isolate *isolate, Local<Object> control, ControlObject
 	Local<Context> context = isolate->GetCurrentContext();
 	Local<Object> colors = control->Get( context, localStringExternal( isolate, "color" ) ).ToLocalChecked()->ToObject(context).ToLocalChecked();
 
-	VoidObject *v = VoidObject::Unwrap<VoidObject>( colors );
+	VoidObject *v = VoidObject::Unwrap( isolate, colors );
 	VoidObject::releaseSelf( v );
 }
 
@@ -679,6 +717,7 @@ void ControlObject::Init( Local<Object> _exports ) {
 		colorTemplate->SetClassName( localStringExternal( isolate, "sack.PSI.Frame.Colors" ) );
 		colorTemplate->InstanceTemplate()->SetInternalFieldCount( 1 ); // 1 internal field for wrap
 		MakeControlColors( isolate, colorTemplate );
+		c->VoidObject_tpl2.Reset( isolate, colorTemplate );
 		c->VoidObject_constructor2.Reset( isolate, colorTemplate->GetFunction(context).ToLocalChecked() );
 
 
@@ -725,7 +764,10 @@ void ControlObject::Init( Local<Object> _exports ) {
 
 		// constructor reset must be applied AFTER PrototypeTemplate() has been filled in.
 		c->ListboxItemObject_constructor.Reset( isolate, listItemTemplate->GetFunction(context).ToLocalChecked() );
-		//ListboxItemObject::listItemTemplate.Reset( isolate, listItemTemplate );
+		// The slot for this already existed in constructorSet but was never
+		// filled; ListboxItemObject::Unwrap needs it to tell a list item from
+		// any other wrapped object.
+		c->ControlObject_listItemTemplate.Reset( isolate, listItemTemplate );
 
 		// Prepare constructor template
 		menuItemTemplate = FunctionTemplate::New( isolate, MenuItemObject::New );
@@ -946,6 +988,7 @@ void ControlObject::Init( Local<Object> _exports ) {
 		NODE_SET_PROTOTYPE_METHOD( psiTemplatePopups, "Item", PopupObject::addPopupItem );
 		NODE_SET_PROTOTYPE_METHOD( psiTemplatePopups, "track", PopupObject::trackPopup );
 		Local<Function> popupObject = psiTemplatePopups->GetFunction(context).ToLocalChecked();
+		c->PopupObject_tpl.Reset( isolate, psiTemplatePopups );
 		c->PopupObject_constructor.Reset( isolate, popupObject );
 		SET_READONLY( exports, "Popup", popupObject );
 		Local<Object> itemTypes = Object::New( isolate );
@@ -991,24 +1034,9 @@ void ControlObject::getControlColor( const FunctionCallbackInfo<Value>& args ) {
 		object = args.This();
 	}
 	args.Data()->IntegerValue(context).ToChecked();
-	class constructorSet* c = getConstructors( isolate );
-	Local<FunctionTemplate> controlTpl = c->ControlObject_controlTemplate.Get( isolate );
-	if( controlTpl->HasInstance( object ) ) {
-
-		ControlObject *c = ObjectWrap::Unwrap<ControlObject>( object );
-		args.GetReturnValue().Set( ColorObject::makeColor( isolate, GetControlColor( c->control, colorIndex ) ) );
-	}
-	else {
-		class constructorSet* c = getConstructors( isolate );
-		Local<FunctionTemplate> controlTpl = c->ControlObject_frameTemplate.Get( isolate );
-		if( controlTpl->HasInstance( object ) ) {
-
-			ControlObject *c = ObjectWrap::Unwrap<ControlObject>( object );
-			args.GetReturnValue().Set( ColorObject::makeColor( isolate, GetControlColor( c->control, colorIndex ) ) );
-		}
-		else
-			args.GetReturnValue().Set( ColorObject::makeColor( isolate, GetControlColor( NULL, colorIndex ) ) );
-	}
+	ControlObject *c = ControlObject::Unwrap( isolate, object );
+	args.GetReturnValue().Set( ColorObject::makeColor( isolate
+		, GetControlColor( c ? c->control : NULL, colorIndex ) ) );
 }
 
 void ControlObject::setControlColor( const FunctionCallbackInfo<Value>& args ) {
@@ -1030,30 +1058,19 @@ void ControlObject::setControlColor( const FunctionCallbackInfo<Value>& args ) {
 	}
 
 
+	// The colour may be given as a Color or as a plain number. The ToObject()
+	// that used to stand here ran before the test that handles the number
+	// case, so setControlColor( 0xFF0000 ) aborted the process on the line
+	// above the branch written to accept it.
 	CDATA newColor;
-	Local<Object> color = args[0]->ToObject(context).ToLocalChecked();
-	if( ColorObject::isColor( isolate, color ) ) {
-		newColor = ColorObject::getColor( color );
-	}
-	else {
-		newColor = (uint32_t)args[0]->NumberValue(context).ToChecked();
-	}
+	ColorObject *co = ColorObject::Unwrap( isolate, args[0] );
+	if( co )
+		newColor = co->color;
+	else
+		newColor = (uint32_t)args[0]->NumberValue(context).FromMaybe( 0 );
 
-  class constructorSet* c = getConstructors( isolate );
-  Local<FunctionTemplate> controlTpl = c->ControlObject_controlTemplate.Get( isolate );
-	if( controlTpl->HasInstance( object ) ) {
-		ControlObject *c = ObjectWrap::Unwrap<ControlObject>( object );
-		SetControlColor( c->control, colorIndex, newColor );
-	}
-	else {
-		class constructorSet* c = getConstructors( isolate );
-		controlTpl = c->ControlObject_frameTemplate.Get( isolate );
-		if( controlTpl->HasInstance( object ) ) {
-			ControlObject *c = ObjectWrap::Unwrap<ControlObject>( object );
-			SetControlColor( c->control, colorIndex, newColor );
-		} else
-			SetControlColor( NULL, colorIndex, newColor );
-	}
+	ControlObject *c = ControlObject::Unwrap( isolate, object );
+	SetControlColor( c ? c->control : NULL, colorIndex, newColor );
 }
 
 
@@ -1385,7 +1402,8 @@ void  ControlObject::addSheetsPage( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
 	Local<Context>context = isolate->GetCurrentContext();
 	ControlObject *c = ObjectWrap::Unwrap<ControlObject>( args.This() );
-	ControlObject *page = ObjectWrap::Unwrap<ControlObject>( args[0]->ToObject(context).ToLocalChecked() );
+	ControlObject *page = ControlObject::Unwrap( isolate, args[0] );
+	if( !page ) return;
 	AddSheet( c->control, page->control );
 }
 
@@ -1724,9 +1742,9 @@ void ControlObject::getControlFont( const FunctionCallbackInfo<Value>& args ) {
 }
 void ControlObject::setControlFont( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
-	Local<Context>context = isolate->GetCurrentContext();
 	ControlObject *me = ObjectWrap::Unwrap<ControlObject>( args.This() );
-	FontObject *font = ObjectWrap::Unwrap<FontObject>( args[0]->ToObject(context).ToLocalChecked() );
+	FontObject *font = FontObject::Unwrap( isolate, args[0] );
+	if( !font ) return;
 	SetCommonFont( me->control, font->font );
 }
 
@@ -1739,8 +1757,8 @@ void ControlObject::setFrameBorder( const FunctionCallbackInfo<Value>& args ) {
 	Local<Context>context = isolate->GetCurrentContext();
 	ControlObject *me = ObjectWrap::Unwrap<ControlObject>( args.This() );
 	if( args[0]->IsObject() ) {
-		VoidObject *border = ObjectWrap::Unwrap<VoidObject>( args[0]->ToObject(context).ToLocalChecked() );
-		PSI_SetFrameBorder( me->control, (PFrameBorder)border->data );
+		VoidObject *border = VoidObject::Unwrap( isolate, args[0] );
+		PSI_SetFrameBorder( me->control, border ? (PFrameBorder)border->data : NULL );
 	}
 	else
 		PSI_SetFrameBorder( me->control, NULL );
@@ -2054,7 +2072,8 @@ void ListboxItemObject::removeListboxItem( const FunctionCallbackInfo<Value>&  a
 	Isolate* isolate = args.GetIsolate();
 	Local<Context> context = isolate->GetCurrentContext();
 	//ControlObject *me = ObjectWrap::Unwrap<ControlObject>( args.This() );
-	ListboxItemObject *me = ObjectWrap::Unwrap<ListboxItemObject>( args[0]->ToObject(context).ToLocalChecked() );
+	ListboxItemObject *me = ListboxItemObject::Unwrap( isolate, args[0] );
+	if( !me ) return;
 	DeleteListItem( me->control->control, me->pli );
 	me->_this.Reset();
 }
@@ -2289,7 +2308,8 @@ void PopupObject::addPopupItem( const FunctionCallbackInfo<Value>& args ) {
 		PMENUITEM pmi;
 		//lprintf( "item text:%s", *text[0] );
 		if( type & MF_POPUP && ( args.Length() > 2 ) ) {
-			PopupObject *subMenu = ObjectWrap::Unwrap<PopupObject>( args[2]->ToObject(context).ToLocalChecked() );
+			PopupObject *subMenu = PopupObject::Unwrap( isolate, args[2] );
+			if( !subMenu ) return;
 			pmi = AppendPopupItem( popup->popup, type, (uintptr_t)subMenu->popup, *text[0] );
 		} else {
 			pmi = AppendPopupItem( popup->popup, type, mio->uid = popup->itemId++, *text[0] );
@@ -2340,7 +2360,7 @@ void PopupObject::trackPopup( const FunctionCallbackInfo<Value>& args ) {
 	popup->isolateCons = getConstructors( isolate );
 	enableEventLoop( popup->isolateCons );
 	if( args.Length() > 0 ) {
-		ControlObject *object = ObjectWrap::Unwrap<ControlObject>( args[0]->ToObject(context).ToLocalChecked() );
+		ControlObject *object = ControlObject::Unwrap( isolate, args[0] );
 		popup->parent = object;
 		ThreadTo( TrackPopupThread, (uintptr_t)popup );
 	} else {
