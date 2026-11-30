@@ -69847,6 +69847,20 @@ static int gatherString( CTEXTSTR msg, CTEXTSTR *msg_input, size_t msglen, TEXTS
 	while( (n = (*msg_input) - msg), ((n < msglen) && (c = GetUtfChar( msg_input ))) && (status >= 0) )
 	{
 		(*col)++;
+		if( cr_escaped ) {
+			// A backslash before a line ending continues the string, and CR LF is one
+			// line ending, so an LF here belongs to the CR that set this.  Anything else
+			// is ordinary input rather than an escape -- the closing quote and a backslash
+			// included, which this test could not see where it used to sit, below the
+			// branches for those: "a\<CR>n" gave a newline and the quote in "a\<CR>"
+			// did not close the string.
+			cr_escaped = FALSE;
+			if( c == '\n' ) {
+				line[0]++;
+				col[0] = 1;
+				continue;
+			}
+		}
 		if( c == '\\' )
 		{
 			if( escape ) {
@@ -69867,26 +69881,20 @@ static int gatherString( CTEXTSTR msg, CTEXTSTR *msg_input, size_t msglen, TEXTS
 		}
 		else
 		{
-			if( cr_escaped ) {
-				cr_escaped = FALSE;
-				if( c == '\n' ) {
-					line[0]++;
-					col[0] = 1;
-					escape = FALSE;
-					continue;
-				}
-			}
 			if( escape )
 			{
 				switch( c )
 				{
 				case '\r':
+					// \ CR : a continuation; if LF follows it is counted there.  The escape
+					// ends with the CR -- only the LF of a CR LF pair still belongs to it, and
+					// the cr_escaped test at the top of the loop takes care of that one.
 					cr_escaped = TRUE;
+					escape = FALSE;
 					continue;
 				case '\n':
 					line[0]++;
 					col[0] = 1;
-					if( cr_escaped ) cr_escaped = FALSE;
 					// fall through to clear escape status <CR><LF> support.
  // LS (Line separator)
 				case 2028:
@@ -71209,6 +71217,18 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 	while( ( ( n = (*msg_input) - msg ), ( n < msglen ) ) && ( ( c = GetUtfChar( msg_input ) ), ( status >= 0 ) ) )
 	{
 		(state->col)++;
+		if( state->cr_escaped ) {
+			// A backslash before a line ending continues the string, and CR LF is one line
+			// ending, so an LF here belongs to the CR that set this.  Anything else --
+			// including the closing quote -- is ordinary input rather than an escape; read
+			// as an escape, "a\<CR>bc" gave a backspace and 'a\<CR>n' a newline,
+			// where JavaScript reads both as a plain continuation.
+			state->cr_escaped = FALSE;
+			if( c == '\n' ) {
+				json6_countLine( state, c, *msg_input, msg + msglen );
+				continue;
+			}
+		}
 		if( c == start_c ) {
 			if( state->escape ) { ( *mOut++ ) = c; state->escape = FALSE; }
 			else if( c == start_c ) {
@@ -71286,8 +71306,11 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 			}
 			switch( c ) {
 			case '\r':
-				// \ CR : a continuation; if LF follows it is counted there
+				// \ CR : a continuation; if LF follows it is counted there.  The escape ends
+				// with the CR -- only the LF of a CR LF pair still belongs to it, which the
+				// cr_escaped test at the top of the loop takes care of.
 				state->cr_escaped = TRUE;
+				state->escape = FALSE;
 				json6_countLine( state, c, *msg_input, msg + msglen );
 				continue;
 			case '\n':
@@ -71295,7 +71318,6 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 			case 0x2028:
  // PS (paragraph separate)
 			case 0x2029:
-				state->cr_escaped = FALSE;
 				json6_countLine( state, c, *msg_input, msg + msglen );
 				// escaped whitespace is nul'ed.
 				state->escape = 0;
@@ -71338,14 +71360,8 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 				state->hex_char = 0;
 				continue;
 			default:
-				if( state->cr_escaped ) {
-					state->cr_escaped = FALSE;
-					state->escape = FALSE;
-					mOut += ConvertToUTF8(mOut, c);
-				} else {
-					// any other escaped character is emitted without the backslash ( "\a" is "a" )
-					mOut += ConvertToUTF8(mOut, c);
-				}
+				// any other escaped character is emitted without the backslash ( "\a" is "a" )
+				mOut += ConvertToUTF8(mOut, c);
 				break;
 			}
 			state->escape = 0;
@@ -71358,7 +71374,6 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 		}
 		else
 		{
-			state->cr_escaped = FALSE;
 			json6_countLine( state, c, *msg_input, msg + msglen );
 			mOut += ConvertToUTF8( mOut, c );
 		}
