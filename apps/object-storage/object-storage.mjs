@@ -134,7 +134,7 @@ class ObjectStorage {
 		const arg0 = args[0];
 		if( arg0 instanceof sack.Sqlite ) {
 			_debug && console.log( "Using a db storage interface..." );
-			preloadStorage = new DbStorage( arg0 );
+			preloadStorage = new DbStorage( arg0, args[1] );
 		} else if( arg0 instanceof ObjectStore ) {
 			preloadStorage = new arg0( );
 		} else

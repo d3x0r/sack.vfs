@@ -1,0 +1,6 @@
+{
+	port: 8091,
+	tasks: [
+		{ name: "Echo Test", bin: "cmd", args: ["/C", "echo hello"], work: "nowhere", noAutoRun: true, env: { FOO: "bar" } },
+	]
+}

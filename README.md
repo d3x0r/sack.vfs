@@ -257,7 +257,8 @@ that `module://` support was added.  TODO: Fix stall, workaround, use `module://
 ---
 
 ## Changelog
-- 1.3.134(in progress)
+- 1.3.135(in progress)
+- 1.3.134
    - Took some time to stress test and debug corner cases in networking.
    - Implemented HTTP 1.1 streaming request API.
    - Improved performance; enabled TCP no delay on websocket connections; cache alignment and spin lock scheduling improvements on concurrent HTTP requests.
@@ -273,6 +274,7 @@ that `module://` support was added.  TODO: Fix stall, workaround, use `module://
    - Windows builds of libssh2 now use the bundled LibreSSL instead of WinCNG; WinCNG offered no key exchange current OpenSSH (10.x) accepts and could not load OpenSSH-format RSA keys.
    - Fixed SSH receive-buffer rotation that duplicated a buffer and overwrote unread data once more than one read was queued (corrupted streams, then a 100% CPU spin); a session read error no longer spins.
    - Fixed SSH sessions leaving received bytes unprocessed until more data arrived (libssh2 was fed one 4K read at a time, and stops after a short read); the end of a stream - last data, EOF, close - could stall indefinitely, especially with chacha20-poly1305.
+   - Fixed escaped carriage return as a escaped newline JSON6 and JSOX.
 - 1.3.133
    - Added `getRoot` export utility that can find the root package.json.
    - Added program name to task information in task manager.  Program name support is used for process exit signal generation.
@@ -293,45 +295,4 @@ that `module://` support was added.  TODO: Fix stall, workaround, use `module://
    - enableExitSignal() deadlocks on linux; bypass feature.  Process control signals are better handled in other ways on not-Windows.
    - throw exception when socket open fails (instead of just logging state)
    - improve JSOX error reporting.
-- 1.3.130
-   - Found connector number for display info, so can specify literal port now.
-   - Get display name information for displays.
-   - Fix error getting monitor info.
-   - Add bypass for linux exit signal support which has a potential deadlock.
-   - Fix SQL date conversion when ODBC fails to convert 0 date to null.
-- 1.3.129
-   - Fix failure to build on *nix from updated COM port features.
-- 1.3.128
-   - Fix thread local initialization of file system interfaces.
-- 1.3.127
-   - fix potential internal error checking for directory existance.
-- 1.3.126
-   - Add method to expand a path name with symbolic character to full name.
-- 1.3.125
-   - Add get root filesystems call.
-- 1.3.124
-   - added slab-array and bloom-n-hash utilities
-   - separated object-storage to a separate module to include (reduce required initial parsing)
-   - Added monitor name to windows task getDisplay call.
-   - Fixed network deadlock processing a request on socket that closes while in process.
-   - Fixed potential network out-of-order read.
-   - Added file creation and last written timestamps to result of vfs dir().
-   - Added COM port ability to reset the logical port.
-- 1.3.123
-   - Apply actual fix for libressl clang windows build.
-- 1.3.122
-   - Add to windows WIFI interface to allow scripts to monitor, connect, and disconnect the wifi device given existing configurations.
-   - Protect against null tick callback.
-   - Improve windows system tray icon interface; allow changing the text of menu items after creating them, apply check mark to menu items, sort the items so the program name is on top and exit is last.
-   - Add ability to set program name, which affects what the default system tray icon title is.
-   - Improve windows keyboard/mouse interface to support multiple instances of the event handlers.
-   - Improve COM port interface to get more information about the COM port.
-   - Restore ability to open second listener for any address to listen on ::0 and 0.0.0.0.  Otherwise the listener will listen to only the specified address.
-   - Updated libssh2, libressl.
-   - Improve HTTPS hosting with multiple certificates.
-- 1.3.121
-   - Implements interface compatible with isolated-vm.
-   - Adds some utility functions to support isolated-vm; setTimeout and setInterval for examples.
-   - Fixes some small limits of set size in SACK threads; migrate small dynamic object THREAD_EVENT to a set managed object.
-   - Fixes some client HTTP requesting.
 - More in [CHANGELOG.md](CHANGELOG.md)

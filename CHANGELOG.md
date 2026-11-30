@@ -1,6 +1,47 @@
 This is only the tail - the most recent changes are at the tail of [README.md](README.md#changelog).
 
 
+- 1.3.130
+   - Found connector number for display info, so can specify literal port now.
+   - Get display name information for displays.
+   - Fix error getting monitor info.
+   - Add bypass for linux exit signal support which has a potential deadlock.
+   - Fix SQL date conversion when ODBC fails to convert 0 date to null.
+- 1.3.129
+   - Fix failure to build on *nix from updated COM port features.
+- 1.3.128
+   - Fix thread local initialization of file system interfaces.
+- 1.3.127
+   - fix potential internal error checking for directory existance.
+- 1.3.126
+   - Add method to expand a path name with symbolic character to full name.
+- 1.3.125
+   - Add get root filesystems call.
+- 1.3.124
+   - added slab-array and bloom-n-hash utilities
+   - separated object-storage to a separate module to include (reduce required initial parsing)
+   - Added monitor name to windows task getDisplay call.
+   - Fixed network deadlock processing a request on socket that closes while in process.
+   - Fixed potential network out-of-order read.
+   - Added file creation and last written timestamps to result of vfs dir().
+   - Added COM port ability to reset the logical port.
+- 1.3.123
+   - Apply actual fix for libressl clang windows build.
+- 1.3.122
+   - Add to windows WIFI interface to allow scripts to monitor, connect, and disconnect the wifi device given existing configurations.
+   - Protect against null tick callback.
+   - Improve windows system tray icon interface; allow changing the text of menu items after creating them, apply check mark to menu items, sort the items so the program name is on top and exit is last.
+   - Add ability to set program name, which affects what the default system tray icon title is.
+   - Improve windows keyboard/mouse interface to support multiple instances of the event handlers.
+   - Improve COM port interface to get more information about the COM port.
+   - Restore ability to open second listener for any address to listen on ::0 and 0.0.0.0.  Otherwise the listener will listen to only the specified address.
+   - Updated libssh2, libressl.
+   - Improve HTTPS hosting with multiple certificates.
+- 1.3.121
+   - Implements interface compatible with isolated-vm.
+   - Adds some utility functions to support isolated-vm; setTimeout and setInterval for examples.
+   - Fixes some small limits of set size in SACK threads; migrate small dynamic object THREAD_EVENT to a set managed object.
+   - Fixes some client HTTP requesting.
 - 1.3.120
    - Fix JSOX parsing error for unquoted partial keywords at the end of objects/arrays.
    - Fix race condition handling onopen(onconnect) to server and handling the first client message.

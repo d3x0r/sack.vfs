@@ -10,6 +10,7 @@ export class DbStorage extends ObjectStore {
 	#maria = false;
 	#mysql = false;
 	#sqlite = false;
+	#table = "os";
 
 	dbdo( s, ...args ) {
 		//args && console.trace( "SQL:", s, "with", args.join(',') )|| console.log( "SQL:", s );
@@ -35,8 +36,10 @@ export class DbStorage extends ObjectStore {
 				const table1 = "create table if not exists os (id char(45) primary key,value varchar(4096),updated datetime default CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)";
 				db.makeTable( table1 );
 			} if( this.#maria || this.#mysql ) {
-				const table1 = "create table if not exists os (id char(45) primary key,value LONGTEXT,updated datetime default CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)";
-				db.makeTable( table1 );
+				const table = opts?.table ?? "os";
+				if (!/^[a-z][a-z0-9_]{0,63}$/.test(table)) throw new Error("Invalid object storage table");
+				this.#table = table;
+				this.dbdo(`create table if not exists ${table} (id varbinary(255) primary key,value LONGTEXT CHARACTER SET utf8mb4,updated datetime default CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB`);
 			} else if( this.#sqlite ) {
 				this.dbdo( "create table if not exists os (id char(45) primary key,value char,updated datetime default CURRENT_TIMESTAMP )" );
 				this.dbdo( "create trigger if not exists update_os_timestamp after update on os for each row begin update os set updated=CURRENT_TIMESTAMP where id=OLD.id; end;" );
@@ -57,12 +60,17 @@ export class DbStorage extends ObjectStore {
 				version = arg;
 			}
 		}
-		const records = this.dbdo( "select value from os where id=?", obj );
+		// ODBC may negotiate utf8mb3 even for an utf8mb4 column. Transport
+		// the UTF-8 bytes as ASCII so non-BMP JSOX field names survive.
+		const useHex = this.#mysql || this.#maria;
+		const column = useHex ? "hex(value) as value" : "value";
+		const records = this.dbdo( `select ${column} from ${this.#table} where id=?`, obj );
 
 		if( records.length ) {
 			//console.trace( "Got result:", typeof records[0].value, records[0].value, obj, !!parser );
-			if( parser ) cb( parser.parse( records[0].value ) );
-			else         cb( records[0].value );
+			const value = useHex ? Buffer.from(records[0].value, "hex").toString("utf8") : records[0].value;
+			if( parser ) cb( parser.parse( value ) );
+			else         cb( value );
 		} else	cb( undefined );
 	}
 	writeRaw( opts, obj ) {
@@ -72,17 +80,9 @@ export class DbStorage extends ObjectStore {
 
 		if( this.#psql ) 
 			this.dbdo( "insert into os (id,value)values(?,?) ON CONFLICT (id) DO UPDATE SET value=?", opts.id, obj,obj );
-		else if( this.#mysql ) {
-			this.dbdo( "insert into os (id,value)values(?,?) ON CONFLICT (id) DO UPDATE SET value=?", opts.id, obj,obj );
-		}
-		else if( this.#maria ) {
-			try {
-				this.dbdo( "insert into os (id,value)values(?,?)  ON DUPLICATE KEY UPDATE value=?", opts.id, obj, obj );
-				//this.dbdo( "insert into os (id,value)values(?,?)  ON CONFLICT (id) DO UPDATE SET value=?", opts.id, obj, obj );
-			} catch( err ) {
-				console.log( "Insert error:", err );
-			}
-		} else
+		else if( this.#mysql || this.#maria )
+			this.dbdo( `insert into ${this.#table} (id,value) values(?,unhex(?)) ON DUPLICATE KEY UPDATE value=values(value)`, opts.id, Buffer.from(obj).toString("hex") );
+		else
 			this.dbdo( "insert into os (id,value)values(?,?) ON CONFLICT (id) DO UPDATE SET value=excluded.value", opts.id, obj );
 	}
 }
