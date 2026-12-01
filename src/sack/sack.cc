@@ -74723,7 +74723,18 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 #endif
 					if( state->val.value_type != JSOX_VALUE_UNSET ) {
 						if( state->val.string ) {
-							if( state->val.value_type != JSOX_VALUE_STRING ) {
+							// A value that completed on its own -- a number, a BigInt, a date --
+							// has already written its nul and set stringLen.  Measuring again
+							// here counted that nul as part of the text, so the text came out one
+							// byte too long.  Nothing noticed for a number, which is consumed as
+							// result_n/result_d, but a BigInt is handed to the consumer as text:
+							// the node addon compiled "5n " as script source, got an empty
+							// MaybeLocal back, and `[5n]` aborted the process in
+							// ToLocalChecked().  `[5n,6]` was fine, since only the value that
+							// closes the array comes through here.  Only a value still being
+							// gathered when ']' arrived needs its length taken here.
+							if( state->val.value_type != JSOX_VALUE_STRING
+							  && !( output->pos > state->val.string && output->pos[-1] == 0 ) ) {
 								state->val.stringLen = output->pos - state->val.string;
 #ifdef DEBUG_STRING_LENGTH
 								lprintf( "Update stringLen  close array :%zu", state->val.stringLen );

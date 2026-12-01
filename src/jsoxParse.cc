@@ -1051,16 +1051,41 @@ static inline Local<Value> makeValue( struct jsox_value_container *val, struct r
 		result = Number::New(revive->isolate, INFINITY);
 		break;
 	case JSOX_VALUE_BIGINT:
-		script = Script::Compile( revive->context, String::NewFromUtf8( revive->isolate, val->string, NewStringType::kNormal, (int)val->stringLen ).ToLocalChecked()
+		{
+		// The value comes over as text and is compiled, there being no integer here
+		// wide enough to hold it.  Every step of that can fail, and each one used to
+		// end in ToLocalChecked(): text V8 would not accept aborted the whole process
+		// -- "FATAL ERROR: v8::ToLocalChecked Empty MaybeLocal" -- instead of raising
+		// anything a caller could catch.  `[5n]` did exactly that, because the length
+		// handed in counted the terminating nul and "5n " is not a BigInt literal
+		// (fixed in the parser as well).  Parsing a document must not be able to take
+		// the process down, whatever the document says, so each step is checked and
+		// the failure is reported as an error on the parse.
+		v8::TryCatch tc( revive->isolate );
+		MaybeLocal<String> mbSource = String::NewFromUtf8( revive->isolate, val->string, NewStringType::kNormal, (int)val->stringLen );
+		Local<String> source;
+		MaybeLocal<Script> mbScript;
+		Local<Value> bigValue;
+		if( mbSource.ToLocal( &source ) )
+			mbScript = Script::Compile( revive->context, source
 #if ( V8_MAJOR_VERSION >= 13 || ( V8_MAJOR_VERSION == 12 && V8_MINOR_VERSION >= 9 ) )
-			, new ScriptOrigin(String::NewFromUtf8Literal(revive->isolate, "BigIntFormatter"))).ToLocalChecked();
+				, new ScriptOrigin(String::NewFromUtf8Literal(revive->isolate, "BigIntFormatter")));
 #elif ( NODE_MAJOR_VERSION >= 16 )
-			, new ScriptOrigin( revive->isolate, String::NewFromUtf8Literal( revive->isolate, "BigIntFormatter" ) ) ).ToLocalChecked();
+				, new ScriptOrigin( revive->isolate, String::NewFromUtf8Literal( revive->isolate, "BigIntFormatter" ) ) );
 #else
-			, new ScriptOrigin( String::NewFromUtf8Literal( revive->isolate, "BigIntFormatter" ) ) ).ToLocalChecked();
-#endif			
-		result = script->Run( revive->context ).ToLocalChecked();
+				, new ScriptOrigin( String::NewFromUtf8Literal( revive->isolate, "BigIntFormatter" ) ) );
+#endif
+		if( !mbScript.ToLocal( &script ) || !script->Run( revive->context ).ToLocal( &bigValue ) ) {
+			if( tc.HasCaught() ) tc.ReThrow();
+			else revive->isolate->ThrowException( Exception::Error( String::NewFromUtf8( revive->isolate
+				, TranslateText( "Bad BigInt value in document" )
+				, v8::NewStringType::kNormal ).ToLocalChecked() ) );
+			revive->failed = TRUE;
+			return Undefined( revive->isolate );
+		}
+		result = bigValue;
 		//result = BigInt::New( revive->isolate, 0 );
+		}
 		break;
 	case JSOX_VALUE_DATE:
 		{
