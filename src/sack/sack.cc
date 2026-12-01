@@ -74267,6 +74267,25 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				state->val.value_type = JSOX_VALUE_DATE;
 			} else if( state->numberFromBigInt ) {
 				state->val.stringLen = ( output->pos - state->val.string );
+				// The consumer is handed this text and builds the BigInt from it, there being
+				// no integer here wide enough to hold the value, so the sign has to be in the
+				// text.  It was not -- the sign lives in state->negative, which only the
+				// converted-number path below ever applied -- so `-5n` parsed as `5n`, and
+				// `negative` was not cleared here either, so the dropped sign could go on to
+				// flip the next number in the document.  The sign cannot simply be collected
+				// with the digits: the lexer reads a radix prefix and a date by position
+				// within val.string ('0' at [0], 'x' at [1], the dashes at 4 and 7), and a
+				// leading '-' would shift all of that.  So it goes in at the end, moving the
+				// text and its nul up by one.  The '-' in the input produced no output byte
+				// of its own, so that byte is available.
+				if( state->negative ) {
+					size_t copy = state->val.stringLen + 1;
+					while( copy-- ) state->val.string[copy + 1] = state->val.string[copy];
+					state->val.string[0] = '-';
+					state->val.stringLen++;
+					output->pos++;
+					state->negative = FALSE;
+				}
 				state->val.value_type = JSOX_VALUE_BIGINT;
 			} else {
 				if( state->val.float_result ) {
@@ -75577,6 +75596,18 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 #endif
 							state->gatheringNumber = FALSE;
 							//lprintf( "result with number:%s", state->val.string );
+							// The sign has to be in the text for a BigInt -- see the same move in
+							// the flush path above, which explains why it cannot be collected with
+							// the digits in the first place.  It happens here, ahead of the
+							// conversion, because the conversion clears `negative` on its way past.
+							if( state->numberFromBigInt && state->negative ) {
+								size_t copy = state->val.stringLen + 1;
+								while( copy-- ) state->val.string[copy + 1] = state->val.string[copy];
+								state->val.string[0] = '-';
+								state->val.stringLen++;
+								output->pos++;
+								state->negative = FALSE;
+							}
 							if( state->val.float_result )
 							{
 								CTEXTSTR endpos;
