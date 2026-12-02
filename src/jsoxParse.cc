@@ -13,6 +13,7 @@ static Local<Value> makeValue( struct jsox_value_container *val, struct reviver_
 static LOGICAL isStillOpen( struct reviver_data* revive, Local<Value> obj );
 static Local<Value> deferReference( struct reviver_data* revive, PNVDATALIST path );
 static Local<Value> resolveDeferredRefs( struct reviver_data* revive, Local<Value> root );
+static Local<Value> ParseJSOX( const char *utf8String, size_t len, struct reviver_data *revive, struct jsox_parse_state *state );
 
 #if defined( JSOX_USE_TIMING )
 static struct timings {
@@ -1157,6 +1158,47 @@ static inline Local<Value> makeValue( struct jsox_value_container *val, struct r
 	}
 	return result;
 }
+// An object or array written as an object key -- `map{{id:1}:x}`, `map{[1,2]:x}`.
+// The parser hands such a key up as the text it found, with bNameIsComplex set,
+// because nothing about the characters says whether `{id:1}` was a key written as
+// an object or a quoted field name spelled out of those same characters.  The
+// text is a complete JSOX document, so it is parsed as one here and the value it
+// yields becomes the key.
+//
+// A fresh parse state is used, not the document's own: a key is resolved during
+// revival, after the outer document's values have been taken out of its state,
+// and re-entering that state would clear what is still being walked.  So a tag
+// defined in the enclosing document is not in scope inside a key -- the same
+// limitation the JS implementation has, which parses a key with a pooled parser
+// of its own.
+static Local<Value> parseComplexName( struct reviver_data *revive, struct jsox_value_container *val ) {
+	struct reviver_data sub;
+	struct reviver_data *outerReviver;
+	struct jsox_parse_state *keyState;
+	Local<Value> key;
+
+	sub.isolate = revive->isolate;
+	sub.context = revive->context;
+	sub.parser = revive->parser;
+	sub.revive = FALSE;
+
+	// ParseJSOX hangs the reviver it is given off the parser for the duration;
+	// the one being unwound has to be put back afterwards.
+	outerReviver = revive->parser->currentReviver;
+	keyState = jsox_begin_parse();
+	key = ParseJSOX( val->name, val->nameLen, &sub, keyState );
+	jsox_parse_dispose_state( &keyState );
+	revive->parser->currentReviver = outerReviver;
+
+	if( sub.failed ) {
+		// ParseJSOX has already thrown for the key; nothing further is owed
+		revive->failed = TRUE;
+		revive->needsThrow = FALSE;
+		return Undefined( revive->isolate );
+	}
+	return key;
+}
+
 static void buildObject( PNVDATALIST msg_data, Local<Object> o, struct reviver_data *revive ) {
 	Isolate* isolate = revive->isolate;
 	Local<Context> context = revive->context;
@@ -1184,8 +1226,27 @@ static void buildObject( PNVDATALIST msg_data, Local<Object> o, struct reviver_d
 #ifdef DEBUG_REFERENCE_FOLLOW
 		lprintf( "value name is : %d %.*s", val->value_type, (int)val->nameLen, val->name ? val->name : "(NULL)" );
 #endif
-		if( val->name )
-			revive->fieldName = String::NewFromUtf8( revive->isolate, val->name, MODE, (int)val->nameLen ).ToLocalChecked();
+		if( val->name ) {
+			if( val->bNameIsComplex ) {
+				// Only a type whose reviver takes a key can hold one.  A plain object has
+				// nowhere to put an object: it would turn the key into '[object Object]',
+				// which is the behaviour this syntax exists to replace, and two different
+				// keys would collide there silently.
+				if( cb.IsEmpty() ) {
+					revive->isolate->ThrowException( Exception::TypeError(
+						String::NewFromUtf8( revive->isolate
+						                   , TranslateText( "an object or array key needs a type that accepts one, as `map` does" )
+						                   , v8::NewStringType::kNormal ).ToLocalChecked() ) );
+					revive->failed = TRUE;
+					revive->needsThrow = FALSE;
+					return;
+				}
+				revive->fieldName = parseComplexName( revive, val );
+				if( revive->failed ) return;
+			}
+			else
+				revive->fieldName = String::NewFromUtf8( revive->isolate, val->name, MODE, (int)val->nameLen ).ToLocalChecked();
+		}
 		else
 			revive->fieldName = Number::New( isolate, currentIndex = index++ );
 		switch( val->value_type ) {
@@ -1244,6 +1305,9 @@ static void buildObject( PNVDATALIST msg_data, Local<Object> o, struct reviver_d
 			sub_v = getArray( revive, val );
 			if (revive->failed) return;
 			if( !cb.IsEmpty() ) {
+				// getArray() hands back the array still empty; its elements are filled in
+				// below, so whatever ends up in the container has to be this same array.
+				Local<Value> accumulator = sub_v;
 				Local<Value> args[] = { revive->fieldName
 				                      , sub_v };
 				// use the custom reviver to assign the field.
@@ -1258,7 +1322,13 @@ static void buildObject( PNVDATALIST msg_data, Local<Object> o, struct reviver_d
 					if( !sub_v->IsUndefined() )
 						setParsedField( o, isolate, revive->context, revive->fieldName, newObj.ToLocalChecked() );
 					else
-						sub_v = o->Get( revive->context, revive->fieldName ).ToLocalChecked();
+						// undefined means the callback filed the value itself, so the array it
+						// was handed is still the one to fill.  This used to read the value
+						// back out of `o` by field name, which only works when `o` is a plain
+						// object: a Map entry is not a property, so the read came back
+						// undefined, the elements were filled into nothing, and
+						// `map{x:[7,8]}` revived as `Map(1) { 'x' => [] }`.
+						sub_v = accumulator;
 				}
 				else {
 					isolate->ThrowException( Exception::Error(
@@ -1340,8 +1410,10 @@ static void buildObject( PNVDATALIST msg_data, Local<Object> o, struct reviver_d
 					lprintf( "Call field callback..." );
 #endif
 					if( val->name ) {
-						Local<Value> args[] = { String::NewFromUtf8( revive->isolate, val->name, MODE, (int)val->nameLen ).ToLocalChecked()
-							, sub_v };
+						// revive->fieldName is this value's key, worked out above and held
+						// across the nested build; rebuilding it from the text here would
+						// hand a complex key to the reviver as a string
+						Local<Value> args[] = { revive->fieldName, sub_v };
 						// use the custom reviver to assign the field.
 						newObj = cb->Call( revive->context, o, 2, args );
 						LogObject( newObj.ToLocalChecked() );

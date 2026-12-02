@@ -16311,8 +16311,15 @@ struct jsox_value_container {
   // acutal source datalist(?)
 	PDATALIST *_contains;
   // if VALUE_OBJECT or VALUE_TYPED_ARRAY; this may be non NULL indicating what the class name is.
-	char *className;
+	char *className;  // if VALUE_OBJECT or VALUE_TYPED_ARRAY; this may be non NULL indicating what the class name is.
 	size_t classNameLen;
+	// TRUE when `name` is an object or array used as the key rather than a field
+	// name -- `map{{id:1}:x}` and `map{[1,2]:x}` give the names `{id:1}` and
+	// `[1,2]`.  The text is copied out of the document verbatim, and nothing about
+	// it distinguishes it from a quoted name of the same characters, so the
+	// consumer is told which it is: pass the name back through the parser as a
+	// document of its own to get the key's value, or keep using it as a string.
+	LOGICAL bNameIsComplex;
 };
 // allocates a JSOX parsing context and is prepared to begin parsing data.
 JSOX_PARSER_PROC( struct jsox_parse_state *, jsox_begin_parse )(void);
@@ -72707,6 +72714,11 @@ enum jsox_word_char_states {
  // 37
 	JSOX_WORD_POS_CLASS_VALUES,
 };
+// How deeply an object or array used as an object key may nest.  A fixed depth
+// keeps the parser allocation-free on this path; a key nested deeper than this
+// is a parse error rather than a reallocation.
+#define JSOX_MAX_COMPLEX_NAME_DEPTH 64
+
 enum jsox_parse_context_modes {
 	JSOX_CONTEXT_UNKNOWN = 0,
 	JSOX_CONTEXT_IN_ARRAY = 1,
@@ -72771,6 +72783,9 @@ struct jsox_parse_context {
 	enum jsox_parse_context_modes context;
 	enum jsox_parse_object_context_modes objectContext;
 	PDATALIST *elements;
+	// whether the name parked here is an object or array used as the key, so the
+	// flag comes back with it when this container closes
+	LOGICAL bNameIsComplex;
 	char *name;
 	size_t nameLen;
 	char *className;
@@ -72856,6 +72871,23 @@ struct jsox_parse_state {
 	TEXTRUNE gatheringCodeLastChar;
 	int codeDepth;
 	LOGICAL gatheringNumber;
+
+	// An object or array used as an object key: `map{{id:1}:x}`.  The opening
+	// bracket is the quote and its matching close the mate, with nesting counted
+	// and strings and comments stepped over, so `map{/*}*/{a:1}:2}` and
+	// `map{{a:1/*}*/}:2}` both read.  The key's text is collected the way a field
+	// name is -- into val.string, so it is relocated with everything else when an
+	// output buffer has to grow across a write() -- and handed to the consumer at
+	// the ':' with bNameIsComplex set.
+	LOGICAL gatheringComplexName;  // inside the brackets now
+	LOGICAL nameIsComplex;         // collected, waiting for its ':'
+	// the closers still owed, innermost last; a '}' closes only a '{'
+	int complexNameDepth;
+	char complexNameClose[JSOX_MAX_COMPLEX_NAME_DEPTH];
+	TEXTRUNE complexNameQuote;     // 0, or the quote whose string is being stepped over
+	LOGICAL complexNameEscape;
+	int complexNameComment;        // 0 none, 1 saw '/', 2 in '//', 3 in '/*', 4 saw '*'
+
 	LOGICAL numberExponent;
 	LOGICAL numberFromHex;
 	LOGICAL numberFromDate;
@@ -73035,6 +73067,14 @@ static void jsox_state_init( struct jsox_parse_state *state )
 	state->complete_at_end = FALSE;
 	state->gatheringString = FALSE;
 	state->gatheringNumber = FALSE;
+
+	state->val.bNameIsComplex = FALSE;
+	state->gatheringComplexName = FALSE;
+	state->nameIsComplex = FALSE;
+	state->complexNameDepth = 0;
+	state->complexNameQuote = 0;
+	state->complexNameEscape = FALSE;
+	state->complexNameComment = 0;
 	state->pvtError = NULL;
 }
 /* I guess this is a good parser */
@@ -73552,6 +73592,7 @@ static int openObject( struct jsox_parse_state *state, struct jsox_output_buffer
 		old_context->elements = state->elements;
 		old_context->name = state->val.name;
 		old_context->nameLen = state->val.nameLen;
+		old_context->bNameIsComplex = state->val.bNameIsComplex;
 		old_context->className = state->val.className;
 		old_context->classNameLen = state->val.classNameLen;
 		old_context->current_class = state->current_class;
@@ -73665,6 +73706,7 @@ static LOGICAL openArray( struct jsox_parse_state *state, struct jsox_output_buf
 		old_context->elements = state->elements;
 		old_context->name = state->val.name;
 		old_context->nameLen = state->val.nameLen;
+		old_context->bNameIsComplex = state->val.bNameIsComplex;
 		old_context->className = state->val.className;
 		old_context->classNameLen = state->val.classNameLen;
 		old_context->objectContext = state->objectContext;
@@ -74174,6 +74216,133 @@ static void pushValue( struct jsox_parse_state *state, PDATALIST *pdl, struct js
 #endif
 	val->className = NULL;
 	val->classNameLen = 0;
+	// the flag describes the key this value was filed under, so it goes no further
+	// than the value it was copied out with
+	val->bNameIsComplex = FALSE;
+}
+
+// An object or array in a key position is the key itself, not a value:
+// `map{{id:1}:x}`, `map{[1,2]:x}`.  There is no lexing it as a name -- a name is
+// one token -- so the opening bracket is treated as a quote whose mate is the
+// matching close, with nesting counted and strings and comments stepped over,
+// and the whole text is copied out and handed to the consumer to parse as a
+// document of its own.
+//
+// The text is collected into val.string, the way an ordinary field name is, so
+// the ':' handler moves it to val.name with the code already there, and so it is
+// relocated along with everything else when an output buffer has to grow because
+// the document arrived across more than one write().
+static void startComplexName( struct jsox_parse_state *state, struct jsox_output_buffer* output, TEXTRUNE c ) {
+	state->gatheringComplexName = TRUE;
+	state->nameIsComplex = TRUE;
+	state->complexNameDepth = 0;
+	state->complexNameClose[state->complexNameDepth++] = ( c == '{' ) ? '}' : ']';
+	state->complexNameQuote = 0;
+	state->complexNameEscape = FALSE;
+	state->complexNameComment = 0;
+	state->val.string = output->pos;
+	output->pos += ConvertToUTF8( output->pos, c );
+	state->val.stringLen = output->pos - state->val.string;
+	state->completedString = FALSE;
+}
+
+static void gatherComplexName( struct jsox_parse_state *state, struct jsox_output_buffer* output, TEXTRUNE c ) {
+	// every character of the key is kept, comments and all, so that what the
+	// consumer parses is what the document said
+	output->pos += ConvertToUTF8( output->pos, c );
+	state->val.stringLen = output->pos - state->val.string;
+
+	if( state->complexNameComment ) {
+		if( state->complexNameComment == 1 ) {
+			if( c == '/' ) { state->complexNameComment = 2; return; }
+			if( c == '*' ) { state->complexNameComment = 3; return; }
+			// a solitary '/' opens nothing, and this character may still be a bracket
+			// or a quote, so fall through to the tests below
+			state->complexNameComment = 0;
+		}
+		else if( state->complexNameComment == 2 ) {
+			if( c == 10 || c == 13 || c == 0x2028 || c == 0x2029 )
+				state->complexNameComment = 0;
+			return;
+		}
+		else if( state->complexNameComment == 3 ) {
+			if( c == '*' ) state->complexNameComment = 4;
+			return;
+		}
+		else {
+			if( c == '/' ) state->complexNameComment = 0;
+			else if( c != '*' ) state->complexNameComment = 3; // another '*' can still close
+			return;
+		}
+	}
+	if( state->complexNameQuote ) {
+		if( state->complexNameEscape ) state->complexNameEscape = FALSE;
+		else if( c == 92/*backslash*/ ) state->complexNameEscape = TRUE;
+		else if( c == state->complexNameQuote ) state->complexNameQuote = 0;
+		return;
+	}
+	if( c == '"' || c == 39/*single quote*/ || c == '`' ) { state->complexNameQuote = c; return; }
+	if( c == '/' ) { state->complexNameComment = 1; return; }
+	if( c == '{' || c == '[' ) {
+		if( state->complexNameDepth >= JSOX_MAX_COMPLEX_NAME_DEPTH ) {
+			state->gatheringComplexName = FALSE;
+			state->nameIsComplex = FALSE;
+			state->status = FALSE;
+			if( !state->pvtError ) state->pvtError = VarTextCreate();
+			vtprintf( state->pvtError, "an object or array key nests deeper than %d; fault while parsing at %" _size_f "  %" _size_f ":%" _size_f, JSOX_MAX_COMPLEX_NAME_DEPTH, state->n, state->line, state->col );
+			return;
+		}
+		state->complexNameClose[state->complexNameDepth++] = ( c == '{' ) ? '}' : ']';
+		return;
+	}
+	if( c == '}' || c == ']' ) {
+		// a '}' closes only a '{'; counting depth alone let `{ [ my-key:3 } }` pass
+		if( c != state->complexNameClose[state->complexNameDepth - 1] ) {
+			state->gatheringComplexName = FALSE;
+			state->nameIsComplex = FALSE;
+			state->status = FALSE;
+			if( !state->pvtError ) state->pvtError = VarTextCreate();
+			vtprintf( state->pvtError, "mismatched bracket in an object or array key; fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, jsox_runeText( state, c ), state->n, state->line, state->col );
+			return;
+		}
+		if( !--state->complexNameDepth ) {
+			state->gatheringComplexName = FALSE;
+			state->word = JSOX_WORD_POS_AFTER_FIELD;
+			state->completedString = TRUE;
+		}
+	}
+}
+
+// An object or array collected in a key position is only a key if a ':' follows.
+// Reaching a ',' or a '}' instead means the brackets sat where a class definition's
+// field name belongs -- `p{{a:1},b}` -- which is not a name at all.  Without this
+// the collected text became the field name itself, silently.
+static LOGICAL complexNameNeedsColon( struct jsox_parse_state *state, TEXTRUNE c ) {
+	if( !state->nameIsComplex ) return FALSE;
+	state->nameIsComplex = FALSE;
+	state->status = FALSE;
+	if( !state->pvtError ) state->pvtError = VarTextCreate();
+	vtprintf( state->pvtError, "an object or array in a field name position must be followed by ':'; fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, jsox_runeText( state, c ), state->n, state->line, state->col );
+	return TRUE;
+}
+
+// TRUE when the bracket at hand opens a key rather than a value.
+static LOGICAL atComplexNameStart( struct jsox_parse_state *state ) {
+	return state->parse_context == JSOX_CONTEXT_OBJECT_FIELD
+	    // Not in a positional class body.  JSOX_CONTEXT_OBJECT_FIELD covers all three
+	    // -- a plain object, a definition like `p{a,b}` and a positional body like
+	    // `p{{x:1},2}` -- and objectContext is what tells them apart.  In a positional
+	    // body the brackets are the value itself, which this read as the key of the
+	    // slot it was filling: `q{a,b}q{{x:1},2}` gave `{ a: '{x:1}2' }`.
+	    //
+	    // A tagged object is indistinguishable from a definition until its first ':'
+	    // arrives, so `map{...}` is still CLASS_FIELD here and the key has to be
+	    // collected on that reading.  If no ':' follows, the ',' and '}' handlers say
+	    // so: it was a definition with a bracket where a field name belongs.
+	    && state->objectContext != JSOX_OBJECT_CONTEXT_CLASS_VALUE
+	    && state->val.value_type == JSOX_VALUE_UNSET
+	    && !state->val.string
+	    && ( state->word == JSOX_WORD_POS_RESET || state->word == JSOX_WORD_POS_FIELD );
 }
 int jsox_parse_add_data( struct jsox_parse_state *state
                             , const char * msg
@@ -74415,6 +74584,11 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				break;
 			}
 			state->n = newN;
+			if( state->gatheringComplexName ) {
+				jsox_countLine( state, c, input->pos, input->buf + input->size );
+				gatherComplexName( state, output, c );
+				continue;
+			}
 			// A sign binds to the literal it precedes, so the very next character has to
 			// begin one: a digit, a '.', or the 'I'/'N' of Infinity/NaN.  Anything else
 			// leaves the sign with no number -- "+ 8" is a second value ("1 + 3" is an
@@ -74486,6 +74660,10 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				if( !state->comment ) state->comment = 1;
 				break;
 			case '{':
+				if( atComplexNameStart( state ) ) {
+					startComplexName( state, output, c );
+					break;
+				}
 				// `Tag{...}` is legal; `8{...}` and `true{...}` are not -- neither a number
 				// nor a keyword can name a class
 				if( !valueCanTagOrBeTagged( state->val.value_type ) )
@@ -74493,6 +74671,10 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				openObject( state, output, c );
 				break;
 			case '[':
+				if( atComplexNameStart( state ) ) {
+					startComplexName( state, output, c );
+					break;
+				}
 				if( !valueCanTagOrBeTagged( state->val.value_type ) )
 					if( twoValuesNoSeparator( state ) ) break;
   // gather any preceeding string.
@@ -74540,6 +74722,10 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 					state->word = JSOX_WORD_POS_RESET;
 					state->val.name = state->val.string;
 					state->val.nameLen = state->val.stringLen;
+					// tell the consumer whether that name is a field name or the text of an
+					// object or array used as the key; the characters alone cannot say
+					state->val.bNameIsComplex = state->nameIsComplex;
+					state->nameIsComplex = FALSE;
 					state->val.string = NULL;
 					state->val.stringLen = 0;
 					// classname will later indicate this was a class...
@@ -74559,6 +74745,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				}
 				break;
 			case '}':
+				if( complexNameNeedsColon( state, c ) ) break;
 				{
 					int emitObject;
 					emitObject = TRUE;
@@ -74690,6 +74877,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 							state->elements = old_context->elements;
 							state->val.name = old_context->name;
 							state->val.nameLen = old_context->nameLen;
+							state->val.bNameIsComplex = old_context->bNameIsComplex;
 							state->val.className = old_context->className;
 							state->val.classNameLen = old_context->classNameLen;
 							state->current_class = old_context->current_class;
@@ -74777,6 +74965,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 						state->elements = old_context->elements;
 						state->val.name = old_context->name;
 						state->val.nameLen = old_context->nameLen;
+						state->val.bNameIsComplex = old_context->bNameIsComplex;
 						state->val.className = old_context->className;
 						state->val.classNameLen = old_context->classNameLen;
 						state->current_class = old_context->current_class;
@@ -74804,6 +74993,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				}
 				break;
 			case ',':
+				if( complexNameNeedsColon( state, c ) ) break;
 				if( state->parse_context == JSOX_CONTEXT_OBJECT_FIELD ) {
 					if( state->objectContext == JSOX_OBJECT_CONTEXT_CLASS_VALUE ) {
 						if( state->val.value_type != JSOX_VALUE_UNSET ) {

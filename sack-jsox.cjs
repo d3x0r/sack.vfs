@@ -643,6 +643,7 @@ sack.JSOX.stringifier = function() {
 
 			function mapToObject(){
 				var tmp = {tmp:null};
+				var keyHolder = {key:null};
 				var out = '{'
 				var first = true;
 				//console.log( "CONVERT:", map);
@@ -653,10 +654,32 @@ sack.JSOX.stringifier = function() {
 					}
 					//if( "function" === typeof value ) continue;
 					//console.log( "er...", key, value )
+					// A Map takes any value as a key, and getIdentifier() wants a field name.
+					// A boolean, a bigint or NaN has a text form that reads back as itself, so
+					// it is written as that text.  An object or an array has none, and used to
+					// reach getIdentifier() anyway: an object key died there with
+					// "s.includes is not a function", and an array key was spelled out as its
+					// elements, which made `[1,2]` and `[12]` the same key "12" and silently
+					// lost one of the two entries.  Those are written as the value itself --
+					// `map{{id:1}:x}` -- which the parser reads back as the key.
+					var keyText = null;
+					if( typeof key === 'boolean' || typeof key === 'bigint'
+					  || ( typeof key === 'number' && isNaN( key ) ) )
+						key = String( key );
+					else if( key !== null && typeof key === 'object' ) {
+						keyHolder.key = key;
+						keyText = str( "key", keyHolder );
+					}
+					else if( typeof key !== 'string' && typeof key !== 'number' )
+						throw new TypeError( "JSOX.stringify: a Map key must be a string, number,"
+							+ " boolean, bigint, object or array; a "
+							+ ( key === null ? "null" : typeof key )
+							+ " key has nothing to write that reads back as itself" );
 					tmp.tmp = value;
 					const thisNodeNameIndex = path.length;
 					path[thisNodeNameIndex] = key;
-					out += (first?"":",") + getIdentifier(key) +':' + str("tmp", tmp);
+					out += (first?"":",") + ( keyText === null ? getIdentifier(key) : keyText )
+						+':' + str("tmp", tmp);
 					path.length = thisNodeNameIndex;
 					first = false;
 				}
