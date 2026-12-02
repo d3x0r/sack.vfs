@@ -6310,18 +6310,18 @@ MEM_PROC  LOGICAL MEM_API  Defragment ( POINTER *ppMemory );
    FreeChunks from Chunks.
    Example
    <code lang="c++">
-   uint32_t free;
-   uint32_t used;
-   uint32_t chunks;
-   uint32_t free_chunks;
+   size_t free;
+   size_t used;
+   size_t chunks;
+   size_t free_chunks;
    GetHeapMemStatsEx( NULL, &amp;free, &amp;used, &amp;chunks, &amp;free_chunks );
    </code>                                                                         */
-MEM_PROC  void MEM_API  GetHeapMemStatsEx ( PMEM pHeap, uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks DBG_PASS );
-/* <combine sack::memory::GetHeapMemStatsEx@PMEM@uint32_t *@uint32_t *@uint32_t *@uint32_t *pFreeChunks>
+MEM_PROC  void MEM_API  GetHeapMemStatsEx ( PMEM pHeap, size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks DBG_PASS );
+/* <combine sack::memory::GetHeapMemStatsEx@PMEM@size_t *@size_t *@size_t *@size_t *pFreeChunks>
    \ \                                                                               */
 #define GetHeapMemStats(h,f,u,c,fc) GetHeapMemStatsEx( h,f,u,c,fc DBG_SRC )
-//MEM_PROC  void MEM_API  GetHeapMemStats ( PMEM pHeap, uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks );
-MEM_PROC  void MEM_API  GetMemStats ( uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks );
+//MEM_PROC  void MEM_API  GetHeapMemStats ( PMEM pHeap, size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks );
+MEM_PROC  void MEM_API  GetMemStats ( size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks );
 /* Sets whether to log allocations or not.
    \returns the prior state of logging...
    Parameters
@@ -43369,10 +43369,10 @@ static void DumpSection( PCRITICALSECTION pcs )
 //-------------------------------------------------------------------------
 #ifdef _DEBUG
  // last values from getmemstats...
-static uint32_t dwBlocks;
-static uint32_t dwFreeBlocks;
-static uint32_t dwAllocated;
-static uint32_t dwFree;
+static size_t dwBlocks;
+static size_t dwFreeBlocks;
+static size_t dwAllocated;
+static size_t dwFree;
 #endif
 //------------------------------------------------------------------------------------------------------
 #ifndef __NO_MMAP__
@@ -45589,12 +45589,12 @@ void  DebugDumpHeapMemEx ( PMEM pHeap, LOGICAL bVerbose )
 #endif
 }
 //------------------------------------------------------------------------------------------------------
- void  GetHeapMemStatsEx ( PMEM pHeap, uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks DBG_PASS )
+ void  GetHeapMemStatsEx ( PMEM pHeap, size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks DBG_PASS )
 {
 #if USE_CUSTOM_ALLOCER
-	int nChunks = 0, nFreeChunks = 0;
+	size_t nChunks = 0, nFreeChunks = 0;
 	//int nSpaces = 0;
-	uintptr_t nFree = 0, nUsed = 0;
+	size_t nFree = 0, nUsed = 0;
 	PCHUNK pc, _pc;
 	PMEM pMem;
 	PSPACE pMemSpace;
@@ -45714,9 +45714,9 @@ void  DebugDumpHeapMemEx ( PMEM pHeap, LOGICAL bVerbose )
 	//}
 	//fprintf( stderr, "Dropped Mem: %d %p\n", nLine, pMem );
 	if( pFree )
-		*pFree = (uint32_t)nFree;
+		*pFree = nFree;
 	if( pUsed )
-		*pUsed = (uint32_t)nUsed;
+		*pUsed = nUsed;
 	if( pChunks )
 		*pChunks = nChunks;
 	if( pFreeChunks )
@@ -45724,7 +45724,7 @@ void  DebugDumpHeapMemEx ( PMEM pHeap, LOGICAL bVerbose )
 #endif
 }
 //------------------------------------------------------------------------------------------------------
- void  GetMemStats ( uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks )
+ void  GetMemStats ( size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks )
 {
 	GetHeapMemStats( g.pMemInstance, pFree, pUsed, pChunks, pFreeChunks );
 }
@@ -45807,7 +45807,7 @@ int  ResetAllocateLoggingEx ( LOGICAL bTrueFalse DBG_PASS )
 }
 //------------------------------------------------------------------------------------------------------
 #undef GetHeapMemStats
- void  GetHeapMemStats ( PMEM pHeap, uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks )
+ void  GetHeapMemStats ( PMEM pHeap, size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks )
 {
 	GetHeapMemStatsEx( pHeap, pFree, pUsed, pChunks, pFreeChunks DBG_SRC );
 }

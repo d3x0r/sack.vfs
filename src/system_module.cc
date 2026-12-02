@@ -187,22 +187,22 @@ static void memStats( const v8::FunctionCallbackInfo<Value>& args ) {
 	//
 	// `used` and `free` are bytes of chunk payload, so they do not add up to the
 	// arena's size: every chunk also costs a header, which `chunks * CHUNK_SIZE` is.
-	// They come back from the library as uint32_t and so wrap above 4GB.
 	//
 	// Under _DEBUG the walk is also a consistency check -- it validates each block's
 	// tag, size and prior link, and breaks into the debugger on a bad one -- so this
 	// is not free, and in that build it is not purely a read either.
 	Isolate* isolate = args.GetIsolate();
 	Local<Context> context = isolate->GetCurrentContext();
-	uint32_t free = 0, used = 0, chunks = 0, freeChunks = 0;
+	size_t free = 0, used = 0, chunks = 0, freeChunks = 0;
 	GetHeapMemStats( NULL, &free, &used, &chunks, &freeChunks );
 	Local<Object> result = Object::New( isolate );
-	SET( result, "free", Number::New( isolate, free ) );
-	SET( result, "used", Number::New( isolate, used ) );
-	SET( result, "chunks", Number::New( isolate, chunks ) );
-	SET( result, "freeChunks", Number::New( isolate, freeChunks ) );
+	// a double carries an exact integer to 2^53, which is past any arena these count
+	SET( result, "free", Number::New( isolate, (double)free ) );
+	SET( result, "used", Number::New( isolate, (double)used ) );
+	SET( result, "chunks", Number::New( isolate, (double)chunks ) );
+	SET( result, "freeChunks", Number::New( isolate, (double)freeChunks ) );
 	// the number the caller actually watches; a NULL slot is a free one
-	SET( result, "usedChunks", Number::New( isolate, chunks - freeChunks ) );
+	SET( result, "usedChunks", Number::New( isolate, (double)( chunks - freeChunks ) ) );
 	args.GetReturnValue().Set( result );
 }
 

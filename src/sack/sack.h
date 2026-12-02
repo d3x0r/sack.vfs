@@ -6301,18 +6301,18 @@ MEM_PROC  LOGICAL MEM_API  Defragment ( POINTER *ppMemory );
    FreeChunks from Chunks.
    Example
    <code lang="c++">
-   uint32_t free;
-   uint32_t used;
-   uint32_t chunks;
-   uint32_t free_chunks;
+   size_t free;
+   size_t used;
+   size_t chunks;
+   size_t free_chunks;
    GetHeapMemStatsEx( NULL, &amp;free, &amp;used, &amp;chunks, &amp;free_chunks );
    </code>                                                                         */
-MEM_PROC  void MEM_API  GetHeapMemStatsEx ( PMEM pHeap, uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks DBG_PASS );
-/* <combine sack::memory::GetHeapMemStatsEx@PMEM@uint32_t *@uint32_t *@uint32_t *@uint32_t *pFreeChunks>
+MEM_PROC  void MEM_API  GetHeapMemStatsEx ( PMEM pHeap, size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks DBG_PASS );
+/* <combine sack::memory::GetHeapMemStatsEx@PMEM@size_t *@size_t *@size_t *@size_t *pFreeChunks>
    \ \                                                                               */
 #define GetHeapMemStats(h,f,u,c,fc) GetHeapMemStatsEx( h,f,u,c,fc DBG_SRC )
-//MEM_PROC  void MEM_API  GetHeapMemStats ( PMEM pHeap, uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks );
-MEM_PROC  void MEM_API  GetMemStats ( uint32_t *pFree, uint32_t *pUsed, uint32_t *pChunks, uint32_t *pFreeChunks );
+//MEM_PROC  void MEM_API  GetHeapMemStats ( PMEM pHeap, size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks );
+MEM_PROC  void MEM_API  GetMemStats ( size_t *pFree, size_t *pUsed, size_t *pChunks, size_t *pFreeChunks );
 /* Sets whether to log allocations or not.
    \returns the prior state of logging...
    Parameters
