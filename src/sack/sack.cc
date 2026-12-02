@@ -72538,6 +72538,13 @@ void json_parse_dispose_state( struct json_parse_state **ppState ) {
 	DeleteFromSet( PARSE_CONTEXT, jpsd.parseContexts, state->context );
 	while( (old_context = (struct json_parse_context *)PopLink( state->context_stack )) ) {
 		//lprintf( "warning unclosed contexts...." );
+		// A document that ended inside an object or array leaves the enclosing levels'
+		// accumulators parked on their contexts, since the close that would have
+		// restored them never came.  Only state->elements -- the innermost -- is
+		// disposed above, so every unclosed level dropped its datalist: one block per
+		// level per failed parse, which is what grew the heap through a run of bad
+		// documents.
+		if( old_context->elements ) _json_dispose_message( old_context->elements );
 		DeleteFromSet( PARSE_CONTEXT, jpsd.parseContexts, old_context );
 	}
 	if( state->context_stack )
@@ -76195,6 +76202,13 @@ void jsox_parse_dispose_state( struct jsox_parse_state **ppState ) {
 	DeleteFromSet( JSOX_PARSE_CONTEXT, state->parseContexts, state->context );
 	while( (old_context = (struct jsox_parse_context *)PopLink( state->context_stack )) ) {
 		//lprintf( "warning unclosed contexts...." );
+		// A document that ended inside an object or array leaves the enclosing levels'
+		// accumulators parked on their contexts, since the close that would have
+		// restored them never came.  Only state->elements -- the innermost -- is
+		// disposed above, so every unclosed level dropped its datalist: one block per
+		// level per failed parse, which is what grew the heap through a run of bad
+		// documents.
+		if( old_context->elements ) _jsox_dispose_message( old_context->elements );
 		DeleteFromSet( JSOX_PARSE_CONTEXT, state->parseContexts, old_context );
 	}
 	if( state->context_stack )
@@ -78994,6 +79008,13 @@ void vesl_parse_dispose_state( struct vesl_parse_state **ppState ) {
 	//DeleteFromSet( VESL_PARSE_CONTEXT, vpsd.parseContexts, state->context );
 	while( (old_context = (struct vesl_parse_context *)PopLink( state->context_stack )) ) {
 		//lprintf( "warning unclosed contexts...." );
+		// A document that ended inside an object or array leaves the enclosing levels'
+		// accumulators parked on their contexts, since the close that would have
+		// restored them never came.  Only state->elements -- the innermost -- is
+		// disposed above, so every unclosed level dropped its datalist: one block per
+		// level per failed parse, which is what grew the heap through a run of bad
+		// documents.
+		if( old_context->elements ) _vesl_dispose_message( old_context->elements );
 		DeleteFromSet( VESL_PARSE_CONTEXT, vpsd.parseContexts, old_context );
 	}
 	if( state->context_stack )
