@@ -1,0 +1,9 @@
+{
+	port: 8092,
+	upstreamServer: "localhost:8091",
+	useUpstream: true,
+	hostname: "remote-test",
+	tasks: [
+		{ name: "Remote Echo", bin: "cmd", args: ["/C", "echo remote", ""], work: "nowhere", noAutoRun: true, env: { } },
+	]
+}

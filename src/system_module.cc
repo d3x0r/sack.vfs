@@ -162,17 +162,18 @@ static void reboot( const v8::FunctionCallbackInfo<Value>& args ) {
 
 static void dumpMemory( const v8::FunctionCallbackInfo<Value>& args ) {
 	LOGICAL verbose = FALSE;
-	String::Utf8Value *file;
-	char *filename = NULL;
 	if( args.Length() > 0 )  {
 		verbose = args[0]->TOBOOL( args.GetIsolate() );
 	}
 	if( args.Length() > 1 ) {
-		file = new String::Utf8Value( args.GetIsolate(), args[0]->ToString( args.GetIsolate()->GetCurrentContext() ).ToLocalChecked() );
-		filename = *file[0];
+		// The filename is the second argument.  This read args[0] -- the verbose flag --
+		// and stringified it, so `dumpMemory( false, "heap.txt" )` wrote the dump to a
+		// file named "false" in the working directory and the name passed in was never
+		// used.  (It also kept the Utf8Value on the heap for good.)  DebugDumpHeapMemFile
+		// has no verbose of its own, so the flag only applies to the logged form.
+		String::Utf8Value filename( args.GetIsolate(), args[1] );
+		DebugDumpHeapMemFile( NULL, *filename );
 	}
-	if( filename )
-		DebugDumpHeapMemFile( NULL, filename );
 	else
 		DebugDumpHeapMemEx( NULL, verbose );
 }

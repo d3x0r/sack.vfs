@@ -82,6 +82,8 @@ vfs = {
 ---
 
 ## Changelog
+- 0.9.127 (in progress)
+   - sync with sack.vfs 1.3.135 (in progress) -- JSOX/JSON6 parser fixes, libressl 4.4.1, libssh2 sync.
 - 0.9.126
    - sync with sack.vfs 1.3.133 (pre 134)
 - 0.9.125
