@@ -42738,6 +42738,7 @@ static uintptr_t masks[33] = { makeULong(0), makeULong(0), makeULong(1), 0
 //#define CHUNK_SIZE(pData) ( ( (pData)?( (uint16_t*)(pData))[-1]:0 ) +offsetof( CHUNK, byData ) ) )
 #define CHUNK_SIZE ( offsetof( CHUNK, byData ) )
 #define MEM_SIZE  ( offsetof( MEM, pRoot ) )
+#define SPACE_OVERHEAD ( sizeof( MEM ) + MEM_SIZE + CHUNK_SIZE )
 // using lower level syslog bypasses some allocation requirements...
 //#undef lprintf
 //#undef _lprintf
@@ -44310,6 +44311,12 @@ uintptr_t GetFileSize( int fd )
 		AddSpace( NULL, 0, 0, pMem, dwSize, TRUE );
 	}
 #endif
+	if( dwSize <= SPACE_OVERHEAD )
+	{
+		ll_lprintf( "Region of %" _PTRSZVALfs " bytes is too small to be a heap; %" _PTRSZVALfs " of it would go to its own tracking."
+		          , dwSize, (uintptr_t)SPACE_OVERHEAD );
+		return FALSE;
+	}
 	// the size passed is the full size of the memory, so we need to remove sizeof(MEM)
 	// so there is room to track heap info at the start of the heap.
 	dwSize -= sizeof( MEM );
@@ -44528,6 +44535,7 @@ POINTER HeapAllocateAlignedEx( PMEM pHeap, size_t dwSize, uint16_t alignment DBG
 		PSPACE pMemSpace;
 		uint32_t dwPad = 0;
 		uint32_t dwMin = 0;
+		int nExpands = 0;
 		intptr_t mask;
 		if( alignment > ( sizeof( masks ) / sizeof( masks[0] ) ) )
 			mask = ( ~( (uintptr_t)( alignment - 1 ) ) );
@@ -44659,16 +44667,16 @@ POINTER HeapAllocateAlignedEx( PMEM pHeap, size_t dwSize, uint16_t alignment DBG
 		}
 		if( !pc )
 		{
-			if( dwSize < SYSTEM_CAPACITY )
+			if( dwSize + SPACE_OVERHEAD <= SYSTEM_CAPACITY )
 			{
-				if( ExpandSpace( pMem, SYSTEM_CAPACITY ) )
+				if( nExpands++ < 4 && ExpandSpace( pMem, SYSTEM_CAPACITY ) )
 					goto search_for_free_memory;
 			}
 			else
 			{
 				// after 1 allocation, need a free chunk at end...
 				// and let's just have a couple more to spaere.
-				if( ExpandSpace( pMem, dwSize + 4096 + (CHUNK_SIZE*4) + MEM_SIZE + 8 * MAGIC_SIZE ) )
+				if( nExpands++ < 4 && ExpandSpace( pMem, dwSize + SPACE_OVERHEAD + 4096 + (CHUNK_SIZE*4) + 8 * MAGIC_SIZE ) )
 				{
 #ifndef NO_LOGGING
 					//ll__lprintf(DBG_RELAY)( "Creating a new expanded space... %" _size_fs, dwSize + (CHUNK_SIZE*4) + MEM_SIZE + 8 * MAGIC_SIZE );
