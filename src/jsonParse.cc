@@ -668,6 +668,7 @@ Local<Value> ParseJSON6(  const char *utf8String, size_t len, struct reviver_dat
 	}
 	if( parsed && parsed->Cnt > 1 ) {
 		lprintf( "Multiple values would result, invalid parse." );
+		json6_dispose_message( &parsed );
 		return Undefined(revive->isolate);
 		// outside should always be a single value
 	}
@@ -675,7 +676,9 @@ Local<Value> ParseJSON6(  const char *utf8String, size_t len, struct reviver_dat
 	Local<Value> value = convertMessageToJS( parsed, revive );
         //logTick(4);
 
-	json_dispose_message( &parsed );
+	json6_dispose_message( &parsed ); // the parser is kept with the message until this
+	                                  // call; json_dispose_message() leaves it pending, which
+	                                  // leaked a whole parse state for every document parsed
         //logTick(5);
 
 	return value;

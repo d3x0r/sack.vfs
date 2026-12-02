@@ -70135,6 +70135,20 @@ static void json_state_init( struct json_parse_state *state )
 	state->complete_at_end = FALSE;
 	state->gatheringString = FALSE;
 	state->gatheringNumber = FALSE;
+	// The string gatherer's own state, which has to live across a write() that splits
+	// a string.  A state fresh from the pool kept whatever the last parse left here, so
+	// a document that ended part-way through an escape poisoned the next one: a plain
+	// "\n\r" came back as the fault "parsing hex of \x".  Nothing showed
+	// it while a finished parse state was never returned to the pool, since every parse
+	// then got untouched memory.
+	state->escape = FALSE;
+	state->cr_escaped = FALSE;
+	state->unicodeWide = FALSE;
+	state->stringUnicode = FALSE;
+	state->stringHex = FALSE;
+	state->hex_char = 0;
+	state->hex_char_len = 0;
+	state->stringOct = FALSE;
 	state->pvtError = NULL;
 }
 /* I guess this is a good parser */
@@ -72546,6 +72560,10 @@ LOGICAL json6_parse_message( const char * msg
 	state->complete_at_end = TRUE;
 	logTick(1);
 	int result = json6_parse_add_data( state, msg, msglen );
+	// the state a previous failure kept for json_parse_get_error(); the caller has had
+	// its chance to read it by now.  Overwriting last_parse_state below without this
+	// leaked a whole parse state for every document that failed to parse.
+	if( jpsd.last_parse_state ) json_parse_dispose_state( &jpsd.last_parse_state );
 	//logTick(3);
 	if( result > 0 ) {
 		logTick(4);
@@ -72589,7 +72607,14 @@ struct json_parse_state *json6_get_message_parser( void ) {
 	//lprintf( "Return simple json6 parser:%p", jpsd.pendingParsers6 );
 	//DebugBreak();
  // need to pass this a message to find the thing.
-	return (struct json_parse_state*)GetLink( &jpsd.pendingParsers6, 0);
+	// the list holds `struct pendingParser`, whose first member is the message rather
+	// than the state, so casting the node to a parse state handed back something whose
+	// first field was a PDATALIST*.  No caller has ever used this, which is why it went
+	// unnoticed.
+	{
+		struct pendingParser* pp = (struct pendingParser*)GetLink( &jpsd.pendingParsers6, 0 );
+		return pp ? pp->state : NULL;
+	}
 }
 void json6_dispose_message( PDATALIST *msg_data )
 {
@@ -73075,6 +73100,19 @@ static void jsox_state_init( struct jsox_parse_state *state )
 	state->complete_at_end = FALSE;
 	state->gatheringString = FALSE;
 	state->gatheringNumber = FALSE;
+	// The string gatherer's own state, which has to live across a write() that splits
+	// a string.  A state fresh from the pool kept whatever the last parse left here, so
+	// a document that ended part-way through an escape poisoned the next one: a plain
+	// "\n\r" came back as the fault "parsing hex of \x".  Nothing showed
+	// it while a finished parse state was never returned to the pool, since every parse
+	// then got untouched memory.
+	state->escape = FALSE;
+	state->cr_escaped = FALSE;
+	state->unicodeWide = FALSE;
+	state->stringUnicode = FALSE;
+	state->stringHex = FALSE;
+	state->hex_char = 0;
+	state->hex_char_len = 0;
 	state->val.bNameIsComplex = FALSE;
 	state->gatheringComplexName = FALSE;
 	state->nameIsComplex = FALSE;
@@ -77980,6 +78018,20 @@ static void vesl_state_init( struct vesl_parse_state *state )
 	state->complete_at_end = FALSE;
 	state->gatheringString = FALSE;
 	state->gatheringNumber = FALSE;
+	// The string gatherer's own state, which has to live across a write() that splits
+	// a string.  A state fresh from the pool kept whatever the last parse left here, so
+	// a document that ended part-way through an escape poisoned the next one: a plain
+	// "\n\r" came back as the fault "parsing hex of \x".  Nothing showed
+	// it while a finished parse state was never returned to the pool, since every parse
+	// then got untouched memory.
+	state->escape = FALSE;
+	state->cr_escaped = FALSE;
+	state->unicodeWide = FALSE;
+	state->stringUnicode = FALSE;
+	state->stringHex = FALSE;
+	state->hex_char = 0;
+	state->hex_char_len = 0;
+	state->stringOct = FALSE;
 	state->pvtError = NULL;
 }
 static void vesl_start_container( struct vesl_parse_state *state ) {
