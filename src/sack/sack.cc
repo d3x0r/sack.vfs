@@ -16311,7 +16311,7 @@ struct jsox_value_container {
   // acutal source datalist(?)
 	PDATALIST *_contains;
   // if VALUE_OBJECT or VALUE_TYPED_ARRAY; this may be non NULL indicating what the class name is.
-	char *className;  // if VALUE_OBJECT or VALUE_TYPED_ARRAY; this may be non NULL indicating what the class name is.
+	char *className;
 	size_t classNameLen;
 	// TRUE when `name` is an object or array used as the key rather than a field
 	// name -- `map{{id:1}:x}` and `map{[1,2]:x}` give the names `{id:1}` and
@@ -54406,7 +54406,14 @@ namespace sack {
 				if (!(*pList))
 				{
 				retry1:
-					ExpandListEx( pList, 8 DBG_RELAY );
+					// `amount` is how many slots to add, not the new size.  This added a fixed 8
+					// every time, so a list that keeps growing is reallocated and the whole array
+					// copied once every 8 items -- O(n^2) bytes moved to add n.  Cnt is the
+					// capacity (a NULL slot is a free one), so adding Cnt+1 doubles it, which makes
+					// that O(n) amortized.  The first expand has no list to measure and still takes
+					// 8, so a list that never passes 8 items -- most of them -- expands exactly once
+					// and is unchanged.
+					ExpandListEx( pList, (*pList) ? ( (*pList)->Cnt + 1 ) : 8 DBG_RELAY );
 				}
 				else
 				{
@@ -72718,7 +72725,6 @@ enum jsox_word_char_states {
 // keeps the parser allocation-free on this path; a key nested deeper than this
 // is a parse error rather than a reallocation.
 #define JSOX_MAX_COMPLEX_NAME_DEPTH 64
-
 enum jsox_parse_context_modes {
 	JSOX_CONTEXT_UNKNOWN = 0,
 	JSOX_CONTEXT_IN_ARRAY = 1,
@@ -72871,7 +72877,6 @@ struct jsox_parse_state {
 	TEXTRUNE gatheringCodeLastChar;
 	int codeDepth;
 	LOGICAL gatheringNumber;
-
 	// An object or array used as an object key: `map{{id:1}:x}`.  The opening
 	// bracket is the quote and its matching close the mate, with nesting counted
 	// and strings and comments stepped over, so `map{/*}*/{a:1}:2}` and
@@ -72879,15 +72884,18 @@ struct jsox_parse_state {
 	// name is -- into val.string, so it is relocated with everything else when an
 	// output buffer has to grow across a write() -- and handed to the consumer at
 	// the ':' with bNameIsComplex set.
-	LOGICAL gatheringComplexName;  // inside the brackets now
-	LOGICAL nameIsComplex;         // collected, waiting for its ':'
+  // inside the brackets now
+	LOGICAL gatheringComplexName;
+         // collected, waiting for its ':'
+	LOGICAL nameIsComplex;
 	// the closers still owed, innermost last; a '}' closes only a '{'
 	int complexNameDepth;
 	char complexNameClose[JSOX_MAX_COMPLEX_NAME_DEPTH];
-	TEXTRUNE complexNameQuote;     // 0, or the quote whose string is being stepped over
+     // 0, or the quote whose string is being stepped over
+	TEXTRUNE complexNameQuote;
 	LOGICAL complexNameEscape;
-	int complexNameComment;        // 0 none, 1 saw '/', 2 in '//', 3 in '/*', 4 saw '*'
-
+        // 0 none, 1 saw '/', 2 in '//', 3 in '/*', 4 saw '*'
+	int complexNameComment;
 	LOGICAL numberExponent;
 	LOGICAL numberFromHex;
 	LOGICAL numberFromDate;
@@ -73067,7 +73075,6 @@ static void jsox_state_init( struct jsox_parse_state *state )
 	state->complete_at_end = FALSE;
 	state->gatheringString = FALSE;
 	state->gatheringNumber = FALSE;
-
 	state->val.bNameIsComplex = FALSE;
 	state->gatheringComplexName = FALSE;
 	state->nameIsComplex = FALSE;
@@ -74220,7 +74227,6 @@ static void pushValue( struct jsox_parse_state *state, PDATALIST *pdl, struct js
 	// than the value it was copied out with
 	val->bNameIsComplex = FALSE;
 }
-
 // An object or array in a key position is the key itself, not a value:
 // `map{{id:1}:x}`, `map{[1,2]:x}`.  There is no lexing it as a name -- a name is
 // one token -- so the opening bracket is treated as a quote whose mate is the
@@ -74240,18 +74246,23 @@ static void startComplexName( struct jsox_parse_state *state, struct jsox_output
 	state->complexNameQuote = 0;
 	state->complexNameEscape = FALSE;
 	state->complexNameComment = 0;
-	state->val.string = output->pos;
+	// A tag collected just before the bracket is part of the key, so the text it is
+	// already gathering continues here; a bare bracket starts the text itself.  A tag
+	// that completed on its own -- a quoted one, or one a delimiter ended -- has
+	// written its nul already, and the text runs on through it, so take it back off.
+	if( !state->val.string )
+		state->val.string = output->pos;
+	else if( output->pos > state->val.string && output->pos[-1] == 0 )
+		output->pos--;
 	output->pos += ConvertToUTF8( output->pos, c );
 	state->val.stringLen = output->pos - state->val.string;
 	state->completedString = FALSE;
 }
-
 static void gatherComplexName( struct jsox_parse_state *state, struct jsox_output_buffer* output, TEXTRUNE c ) {
 	// every character of the key is kept, comments and all, so that what the
 	// consumer parses is what the document said
 	output->pos += ConvertToUTF8( output->pos, c );
 	state->val.stringLen = output->pos - state->val.string;
-
 	if( state->complexNameComment ) {
 		if( state->complexNameComment == 1 ) {
 			if( c == '/' ) { state->complexNameComment = 2; return; }
@@ -74271,17 +74282,20 @@ static void gatherComplexName( struct jsox_parse_state *state, struct jsox_outpu
 		}
 		else {
 			if( c == '/' ) state->complexNameComment = 0;
-			else if( c != '*' ) state->complexNameComment = 3; // another '*' can still close
+ // another '*' can still close
+			else if( c != '*' ) state->complexNameComment = 3;
 			return;
 		}
 	}
 	if( state->complexNameQuote ) {
 		if( state->complexNameEscape ) state->complexNameEscape = FALSE;
-		else if( c == 92/*backslash*/ ) state->complexNameEscape = TRUE;
+/*backslash*/
+		else if( c == 92 ) state->complexNameEscape = TRUE;
 		else if( c == state->complexNameQuote ) state->complexNameQuote = 0;
 		return;
 	}
-	if( c == '"' || c == 39/*single quote*/ || c == '`' ) { state->complexNameQuote = c; return; }
+/*single quote*/
+	if( c == '"' || c == 39 || c == '`' ) { state->complexNameQuote = c; return; }
 	if( c == '/' ) { state->complexNameComment = 1; return; }
 	if( c == '{' || c == '[' ) {
 		if( state->complexNameDepth >= JSOX_MAX_COMPLEX_NAME_DEPTH ) {
@@ -74312,7 +74326,6 @@ static void gatherComplexName( struct jsox_parse_state *state, struct jsox_outpu
 		}
 	}
 }
-
 // An object or array collected in a key position is only a key if a ':' follows.
 // Reaching a ',' or a '}' instead means the brackets sat where a class definition's
 // field name belongs -- `p{{a:1},b}` -- which is not a name at all.  Without this
@@ -74325,7 +74338,6 @@ static LOGICAL complexNameNeedsColon( struct jsox_parse_state *state, TEXTRUNE c
 	vtprintf( state->pvtError, "an object or array in a field name position must be followed by ':'; fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, jsox_runeText( state, c ), state->n, state->line, state->col );
 	return TRUE;
 }
-
 // TRUE when the bracket at hand opens a key rather than a value.
 static LOGICAL atComplexNameStart( struct jsox_parse_state *state ) {
 	return state->parse_context == JSOX_CONTEXT_OBJECT_FIELD
@@ -74340,9 +74352,19 @@ static LOGICAL atComplexNameStart( struct jsox_parse_state *state ) {
 	    // collected on that reading.  If no ':' follows, the ',' and '}' handlers say
 	    // so: it was a definition with a bracket where a field name belongs.
 	    && state->objectContext != JSOX_OBJECT_CONTEXT_CLASS_VALUE
-	    && state->val.value_type == JSOX_VALUE_UNSET
-	    && !state->val.string
-	    && ( state->word == JSOX_WORD_POS_RESET || state->word == JSOX_WORD_POS_FIELD );
+	    && ( state->val.string
+	       // A tag gathered where a key belongs -- `map{ref[1]:x}`, `map{tag{a:1}:x}`.
+	       // The container is part of the key, so the bracket continues the token
+	       // already being collected and the key's text is the tag and the container
+	       // together.  Without this the bracket opened a value instead:
+	       // `map{tag{a:1}:x}` failed as a duplicate colon and `map{ref[1]:x}` built a
+	       // key that silently dropped the entry.
+	       // A key's own text ends at JSOX_WORD_POS_FIELD in a root object's body
+	       // and at JSOX_WORD_POS_END in a tagged one's.
+	       ? ( ( state->word == JSOX_WORD_POS_FIELD || state->word == JSOX_WORD_POS_END )
+	         && state->val.value_type == JSOX_VALUE_STRING )
+	       : ( state->val.value_type == JSOX_VALUE_UNSET
+	         && ( state->word == JSOX_WORD_POS_RESET || state->word == JSOX_WORD_POS_FIELD ) ) );
 }
 int jsox_parse_add_data( struct jsox_parse_state *state
                             , const char * msg
@@ -74933,8 +74955,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 							// here counted that nul as part of the text, so the text came out one
 							// byte too long.  Nothing noticed for a number, which is consumed as
 							// result_n/result_d, but a BigInt is handed to the consumer as text:
-							// the node addon compiled "5n " as script source, got an empty
-							// MaybeLocal back, and `[5n]` aborted the process in
+							// the node addon compiled "5n							// MaybeLocal back, and `[5n]` aborted the process in
 							// ToLocalChecked().  `[5n,6]` was fine, since only the value that
 							// closes the array comes through here.  Only a value still being
 							// gathered when ']' arrived needs its length taken here.

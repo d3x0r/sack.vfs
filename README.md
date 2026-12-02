@@ -262,6 +262,8 @@ that `module://` support was added.  TODO: Fix stall, workaround, use `module://
    - JSOX: fixed an array as the value under a key in a `map` arriving empty (`map{x:[7,8]}` gave `'x' => []`); the elements were filled in after the array had been read back out of the Map by property name, which a Map entry is not.
    - JSOX: fixed `Tag{}` -- a tag with nothing between the brackets -- producing no value.  An empty body cannot be a class definition, since a definition with no fields names nothing, so it is read as a tagged object with no fields: `map{}` (how an empty Map is written) came back as "Pending value could not complete", and in a stream `foo{a:1} foo{}` quietly delivered only the first value.
    - JSOX: `stringify` now writes a `Map` key that has no text form of its own -- an object, an array, a boolean, a BigInt -- instead of failing in the field-name code.
+   - JSOX: a tag ahead of an object or array used as a key is part of that key: `map{tag{a:1}:x}`, `map{ref[1]:x}`, `map{ab[AAA]:x}`.  The key's text is collected from the bracket, and the bracket alone started it, so a tag defeated it and the bracket opened a value instead -- `map{tag{a:1}:5}` failed as a duplicate colon, and the other two silently came back as empty Maps.  A reference used as a key now says so: the text is parsed as a document of its own, and there is no outer document there for the path to point into.
+   - Lists grow by doubling instead of by a fixed 8 slots, so a list that keeps growing is reallocated and copied O(log n) times rather than every 8 items.  A list that never passes 8 items -- most of them -- is unchanged.
 - 1.3.134
    - Took some time to stress test and debug corner cases in networking.
    - Implemented HTTP 1.1 streaming request API.
