@@ -74773,7 +74773,24 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 									//AddLink( &state->current_class->fields, state->val.string );
 								}
 								JSOX_RESET_STATE_VAL();
-								emitObject = FALSE;
+								if( GetLinkCount( state->current_class->fields ) == 0 ) {
+									// `Tag{}` -- nothing at all between the brackets.  A definition with no
+									// fields names nothing and could never be instantiated, so an empty body
+									// is not one; it is a tagged object with no fields.  `map{}` is exactly
+									// how an empty Map is written, and it used to produce no value at all --
+									// "Pending value could not complete" in the node addon -- while
+									// `foo{a:1} foo{}` swallowed the second value silently.  Drop the class
+									// this open created on speculation and let the object out carrying its
+									// className for the consumer to revive, which is the same resolution the
+									// ':' handler makes when a gathered field name turns out to be a key.
+									jsox_class_index_drop( state, state->current_class );
+									DeleteLink( &state->classes, state->current_class );
+									DeleteFromSet( JSOX_CLASS, &state->classPool, state->current_class );
+									state->current_class = NULL;
+									state->objectContext = JSOX_OBJECT_CONTEXT_CLASS_NORMAL;
+								}
+								else
+									emitObject = FALSE;
 								state->word = JSOX_WORD_POS_RESET;
 								//break;
 							}

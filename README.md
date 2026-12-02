@@ -258,6 +258,10 @@ that `module://` support was added.  TODO: Fix stall, workaround, use `module://
 
 ## Changelog
 - 1.3.135(in progress)
+   - JSOX: read an object or array used as an object key -- `map{{id:1}:x}`, `map{[1,2]:x}`.  The parser hands the key's text up with a new `bNameIsComplex` flag and the addon parses it as a document of its own; previously `map{{id:1}:x}` came back as a circular `Map(0)` and `map{[1,2]:x}` was rejected, so a Map the JS library wrote could not be read back here.  A type that accepts such a key is required -- a plain object would turn it into `[object Object]`, which is what the syntax exists to replace.
+   - JSOX: fixed an array as the value under a key in a `map` arriving empty (`map{x:[7,8]}` gave `'x' => []`); the elements were filled in after the array had been read back out of the Map by property name, which a Map entry is not.
+   - JSOX: fixed `Tag{}` -- a tag with nothing between the brackets -- producing no value.  An empty body cannot be a class definition, since a definition with no fields names nothing, so it is read as a tagged object with no fields: `map{}` (how an empty Map is written) came back as "Pending value could not complete", and in a stream `foo{a:1} foo{}` quietly delivered only the first value.
+   - JSOX: `stringify` now writes a `Map` key that has no text form of its own -- an object, an array, a boolean, a BigInt -- instead of failing in the field-name code.
 - 1.3.134
    - Took some time to stress test and debug corner cases in networking.
    - Implemented HTTP 1.1 streaming request API.
