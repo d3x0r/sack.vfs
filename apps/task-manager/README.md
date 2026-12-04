@@ -78,6 +78,7 @@ Tasks to run are defined with a few fields.
 | dependsOn | [string,...] | An array of names of other tasks which this depends on.  Dependant tasks are started first.  Tasks that depend on a started task are also started, once every dependency is *ready* (below). |
 | readyPort | number | The task is ready once something accepts a connection on this port.  Dependants wait for that rather than starting the moment this task launches. |
 | readyHost | string | Host to probe for `readyPort` (default `localhost`). |
+| readyGreeting | number\|bool | After connecting to `readyPort`, also wait this many ms (`true` = 2000) for the server to send something.  For a server that speaks first (MySQL, SSH, SMTP) behind a tunnel: `ssh -L` accepts on its local port before the far end is reached, so a bare connect passes while the tunnel is dead.  Applies to every check of the port, re-checks included. |
 | readyDelay | number | With no `readyPort`, the task is ready this many ms after launch. |
 | readyTimeout | number | How long to keep probing `readyPort` before giving up and declaring the task ready anyway, so a chain is never blocked outright (default 30000).  Ignored by a task with no `bin`. |
 | readyRecheck | number | Task with no `bin` only: once the port answers, how often (ms) to check it is still there (default 5000). |

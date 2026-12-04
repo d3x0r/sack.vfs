@@ -57,7 +57,12 @@ const READY_MISSES = 3;
 // non-zero exit starts nothing.  Finishing is not dying, so dependants are not
 // cascaded down, and `restart` is ignored - it would only loop.
 
-function probePort( host, port, maxWait = 1000 ) {
+// `greeting` (ms, 0 = off): a connect is not enough - something must also SAY
+// something within that long.  A forwarding tunnel (ssh -L) accepts on its
+// local port before the far end is reached, so a bare connect passes while the
+// tunnel is dead; a server that speaks first (MySQL, SSH, SMTP...) only gets
+// its greeting through when the whole path is up.
+function probePort( host, port, maxWait = 1000, greeting = 0 ) {
 	return new Promise( ( resolve )=>{
 		let settled = false;
 		let timeout;
@@ -69,12 +74,24 @@ function probePort( host, port, maxWait = 1000 ) {
 			resolve( open );
 		};
 		const socket = sack.Network.TCP( { toAddress:host, toPort:port, timeout:maxWait
-			, connect:()=>done( true )
+			, connect:()=>{
+				if( !greeting ) return done( true );
+				clearTimeout( timeout );
+				timeout = setTimeout( ()=>done( false ), greeting );
+			}
+			, message:( buf )=>{ if( buf && ( buf.length || buf.byteLength ) ) done( true ); }
 			, error:()=>done( false )
 			, close:()=>done( false )
 		} );
 		timeout = setTimeout( ()=>done( false ), maxWait );
 	} );
+}
+
+// readyGreeting: true means a 2 second wait for the greeting, a number is ms
+function greetingOf( task ) {
+	const g = task.readyGreeting;
+	if( g === true ) return 2000;
+	return Number( g ) > 0 ? Number( g ) : 0;
 }
 
 function getLogPage( log, logBase, from = logBase + log.length, length = 20 ) {
@@ -960,7 +977,7 @@ export class Task extends Events {
 		console.log( "Waiting for", this.name, "to listen on", host + ":" + port );
 		const poll = ()=>{
 			if( run !== this.#readyRun || !this.running ) return; // restarted or stopped
-			probePort( host, port ).then( ( open )=>{
+			probePort( host, port, 1000, greetingOf( this.#task ) ).then( ( open )=>{
 				if( run !== this.#readyRun || !this.running ) return;
 				if( open ) {
 					console.log( "Task ready:", this.name, "-", host + ":" + port, "is listening" );
@@ -995,7 +1012,7 @@ export class Task extends Events {
 		let misses = 0;
 		const check = ()=>{
 			if( run !== this.#readyRun || !this.running ) return; // restarted or stopped
-			probePort( host, port ).then( ( open )=>{
+			probePort( host, port, 1000, greetingOf( this.#task ) ).then( ( open )=>{
 				if( run !== this.#readyRun || !this.running ) return;
 				if( open ) misses = 0;
 				else if( ++misses >= maxMisses ) {

@@ -392,7 +392,7 @@ if( isTopLevel(import.meta.url) ) beginScheduler();
 // writing readyPort:"" into every task that was ever saved.
 function tidyTask( task ) {
 	if( !task ) return task;
-	for( const key of [ "readyPort", "readyDelay", "readyTimeout", "readyHost", "readyRecheck", "readyMisses" ] )
+	for( const key of [ "readyPort", "readyDelay", "readyTimeout", "readyHost", "readyRecheck", "readyMisses", "readyGreeting" ] )
 		if( key in task && !task[key] ) delete task[key];
 	return task;
 }
