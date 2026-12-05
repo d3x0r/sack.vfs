@@ -2,41 +2,13 @@
 import {sack} from "sack.vfs"
 import {openServer} from "./server.mjs"
 import {Events} from "../events/events.mjs";
+import {serveHeartbeat, isHeartbeat} from "./heartbeat.mjs"
 const JSOX = sack.JSOX;
 const debug_ = false;
 
-// Heartbeat ops.  These are ordinary data messages, NOT websocket ping/pong
-// control frames: a browser's WebSocket API gives script no access to control
-// frames at all (the user agent answers pings itself, with no event and no way
-// to send one), so a control-frame ping can never tell a browser client that the
-// server has gone away.  Driven from the server, socket.io style - the client
-// never has to originate liveness traffic, it just notices the absence of a ping
-// it was promised.  Must match the values in client-protocol.js.
-// Sent as a bare string rather than a JSOX object - it would decode to a string
-// anyway, and this skips the parser entirely for heartbeat traffic.
-// NOTE 🏓 is U+1F3D3, ABOVE the BMP, so it is a surrogate PAIR in a JS string:
-// "🏓".length === 2 and msg[0] is only the high surrogate.  Test with startsWith
-// (or compare code points), never msg[0] === PING.  ⚪ is U+26AA and IS in the
-// BMP, so it is one code unit - the asymmetry is why an index test appears to
-// half-work.
-const PING = "🏓"; // server -> client (the serve)
-const PONG = "⚪"; // client -> server (the ball comes back)
-const DEFAULT_PING_INTERVAL = 25000; // how often the server serves
-const DEFAULT_PING_TIMEOUT = 20000;  // extra grace before declaring the peer gone
-// Cadence rides along as code points.  Biased into the astral planes so the value
-// can never land in the surrogate block (U+D800-U+DFFF): a lone surrogate is not
-// valid UTF-8 and comes back as U+FFFD, which would silently mangle any interval
-// between 55296 and 57343 ms.  Biasing also keeps every payload character a
-// surrogate pair, so decoding by code point is uniform.
-const HB_BIAS = 0x10000;
-const hbEncode = ( ms )=>String.fromCodePoint( ms + HB_BIAS );
-// Compare first code point rather than msg[0] (surrogate pairs) and rather than
-// spreading every message - [...msg] is O(length) and would allocate an element
-// per character of a 200KB body just to look at its first one.  Spread only
-// inside the heartbeat branch, where the string is three characters.
-const PING_CP = PING.codePointAt( 0 );
-const PONG_CP = PONG.codePointAt( 0 );
-
+// The heartbeat lives in ./heartbeat.mjs, so the serving side here, the
+// answering side in client-protocol.js and anything driving a raw socket all
+// speak the one wire format instead of three copies of it.
 function loopBack( that, to ) {
 
 	return function f( ws ) {
@@ -121,16 +93,11 @@ export class Protocol extends Events {
 		}
 
 		function handleMessage( msg ) {
-			// must be myWS, not ws: the heartbeat interval above tests myWS.lastPong,
-			// and since these return before parser.write() the message never reaches
-			// #dispatchMessage - stamping the raw socket instead would leave
-			// myWS.lastPong frozen and close every client at interval+timeout.
-			if( myWS.keepAlive ) {
-				myWS.lastPong = Date.now(); 
-				const cp = msg.codePointAt( 0 );
-				if( cp === PONG_CP ){ return; }
-				if( cp === PING_CP ){ myWS.send( PONG ); return; }
-			}
+			// the heartbeat has to be told about every message, not just its
+			// own: these branches return before parser.write(), so nothing
+			// else reaches #dispatchMessage, and a socket carrying nothing but
+			// app traffic would otherwise be closed at interval+timeout.
+			if( myWS.beat && myWS.beat.receive( msg ) ) return;
 			const result = this_.on( "message", [ws,msg])
 			//console.log( "handle message:", result, msg );
 			if( !result || ! result.reduce( (acc,val)=>acc|=!!val, false ) ) {
@@ -190,8 +157,7 @@ export class WS extends Events{
 	ws = null;
 	#protocol = null; 
 	#keepAlive = false;
-	#heartbeat = 0;
-	lastPong = 0;
+	beat = null;      // the serving heartbeat, while keepAlive is on
 	constructor(ws,protocol){
 		super();
 		this.ws = ws;
@@ -227,37 +193,26 @@ export class WS extends Events{
 
 	set keepAlive( val ) {
 		this.#keepAlive = val;
-		// begin/clear timer loop
-		if( val ) {
-			// heartbeat; pingInterval:0 (or false) disables it entirely.
-			const pingInterval = ( "pingInterval" in this.#protocol.opts )
-				? this.#protocol.opts.pingInterval : DEFAULT_PING_INTERVAL;
-			const pingTimeout = ( "pingTimeout" in this.#protocol.opts )
-				? this.#protocol.opts.pingTimeout : DEFAULT_PING_TIMEOUT;
-			if( this.#keepAlive )
-				if( pingInterval > 0 ) {
-					this.lastPong = Date.now();
-					this.#heartbeat = setInterval( ()=>{
-						if( ( Date.now() - this.lastPong ) > ( pingInterval + pingTimeout ) ) {
-							debug_ && console.log( "peer missed the heartbeat; closing" );
-							clearInterval( this.#heartbeat );
-							this.#heartbeat = null;
-							try { ws.close( 1001, "no response to heartbeat" ); } catch( err ) { }
-							return;
-						}
-						// tell the client the cadence so it can arm its own watchdog without
-						// being configured separately
-						try { this.send( PING + hbEncode( pingInterval ) + hbEncode( pingTimeout ) ); }
-						catch( err ) { }
-					}, pingInterval );
-					if( this.#heartbeat.unref ) this.#heartbeat.unref(); // don't hold the process open
-				}
-		} else {
-			if( this.#heartbeat ) { clearInterval( this.#heartbeat ); this.#heartbeat = null; }
-		}
+		if( this.beat ) { this.beat.stop(); this.beat = null; }
+		if( !val ) return;
+		// heartbeat; pingInterval:0 (or false) disables sending it entirely,
+		// while answering a peer's ping still works.
+		const opts = this.#protocol.opts || {};
+		this.beat = serveHeartbeat( {
+			  interval: ( "pingInterval" in opts ) ? opts.pingInterval : undefined
+			, timeout:  ( "pingTimeout"  in opts ) ? opts.pingTimeout  : undefined
+			, name: "client"
+			, debug: debug_
+			, send: ( msg )=>this.send( msg )
+			, close: ( code, reason )=>this.ws.close( code, reason )
+			} );
 	}
 	get keepAlive( ) {
 		return this.#keepAlive;
+	}
+	// kept for anything that read it: when the peer was last heard from
+	get lastPong( ) {
+		return this.beat ? ( Date.now() - this.beat.idle ) : 0;
 	}
 
 }
