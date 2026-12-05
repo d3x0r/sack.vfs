@@ -358,7 +358,15 @@ export class Task extends Events {
 	// every status broadcast carries the same shape, so a client can tell a task
 	// that is coming up from one that is running from one that is going down.
 	sendStatus( extra ) {
-		config.send( Object.assign( { op:"status", id:this.id
+		// `system` names where the task is, and upstream needs it: a manager
+		// this one reports to keeps a copy of our task list, and it can only
+		// find the row to update by system id.  Without it every status a
+		// downstream sent was dropped there, so its cached list stayed at
+		// whatever the last full report said - a page opened later showed a box
+		// frozen at the state it had when it connected, while pressing Start
+		// reached the task that was running all along.  Our own clients key off
+		// `id` alone and do not mind it being here.
+		config.send( Object.assign( { op:"status", system: config.local && config.local.id, id:this.id
 		    , running: this.running
 		    , started: this.started, ended: this.ended
 		    , starting: this.starting, waiting: this.waiting

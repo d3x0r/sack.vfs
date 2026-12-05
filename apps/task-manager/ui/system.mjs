@@ -47,6 +47,25 @@ export class System {
 			this.dataGrid.fill();
 		}
 	}
+	// Replace the whole list - a re-report from the peer (it reconnected, or
+	// its list changed).  The array is kept and refilled rather than swapped:
+	// the data grid was handed this object and this field name, and a new array
+	// leaves it rendering the old one.
+	setTasks( tasks ) {
+		const list = Array.isArray( tasks ) ? tasks : [];
+		if( !this.tasks ) this.tasks = [];
+		this.tasks.length = 0;
+		this.#taskMap = {};
+		for( const task of list ) {
+			this.tasks.push( task );
+			this.#taskMap[task.id] = task;
+		}
+		// a row gained or lost needs the rebuild, not just a refresh
+		if( this.dataGrid ) {
+			this.dataGrid.reinit();
+			this.dataGrid.fill();
+		}
+	}
 	updateTask( id, task ) {
 		const checkTask = this.#taskMap[id];
 		if( checkTask )

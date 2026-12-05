@@ -33,6 +33,9 @@ export const local = {
 				local.logs[task].logFrame.remove();
 			delete local.logs[task];
 			delete local.tasks[task];
+			// systemMap keyed these to systems that are about to be dropped;
+			// left behind, a stale id still resolved to a page that was gone
+			delete local.systemMap[task];
 		}
 		for( let system of local.systems )  {
 			system.page.remove();

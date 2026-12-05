@@ -1,6 +1,6 @@
 
 import {JSOX} from "/node_modules/jsox/lib/jsox.mjs"
-import {config as protocolConfig, protocol, MySystem} from "./protocol.js"
+import {config as protocolConfig, protocol, MySystem, hostedLogin} from "./protocol.js"
 
 import {Popup,popups} from "/node_modules/@d3x0r/popups2/popups.js"
 import "/node_modules/@d3x0r/popups2/controls/button.js"
@@ -45,6 +45,11 @@ protocol.on( "login", (arg)=>{
 	showForm() 
 } );
 protocol.connect();
+// Ask the server's own login provider for a form, if it has one.  Importing
+// protocol.js used to do this by itself; it no longer does, because that module
+// is imported cross-origin by pages that collect their own credential and must
+// not have this server's HTML drawn over them.
+hostedLogin();
 
 function showForm(arg) {
 	if( !local.display )
@@ -374,6 +379,11 @@ function AddSystem( system ) {
 
 	let oldsystem = local.systems.find( testsystem=>testsystem.id===system.id );
 	if( oldsystem ){
+		// a re-report can also change whether the peer allows management from
+		// here; the buttons on its page were built for the old answer and are
+		// not rebuilt, so this only keeps the flag honest for what asks later
+		if( "disallowUpstreamTaskManagment" in system )
+			oldsystem.disallowUpstreamTaskManagment = !!system.disallowUpstreamTaskManagment;
 		oldsystem.updateTasks( system.tasks );
 	} else {
 		system = new MySystem( system );

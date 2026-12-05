@@ -8,6 +8,7 @@ const appRoot = (process.platform==="win32"?"":'/')+tmpPath.slice(0,-1).join( '/
 const parentRoot = (process.platform==="win32"?"":'/')+tmpPath.slice(0,-2).join( '/' );
 
 import {System} from "../ui/system.mjs"
+import {serveHeartbeat, answerHeartbeat} from "../../http-ws/heartbeat.mjs"
 import {local} from "./local.mjs"
 import {isTopLevel} from "sack.vfs/isTopLevel" 
 import {Events} from "sack.vfs/Events2" 
@@ -74,8 +75,26 @@ export function on( taskName, event, data ) {
 
 setupRest( server );
 
+/*
+  The two sibling apps a page here imports from.  /events is the event mixin
+  every one of these modules extends; /http-ws is where the liveness heartbeat
+  lives, the same file the server half of this manager uses, so the two ends
+  cannot drift apart.
+
+  A relative "../../http-ws/..." in a served module cannot reach them: the
+  browser resolves it against the URL the module was served from, not the file
+  it came from, and collapses the leading "../.." at the root - so it asks for
+  /http-ws/... in any case.  The rewrite is what makes that resolve, and it is
+  deliberately two names rather than serving the whole apps directory.
+
+  A page on another origin (the Tessera Trellis task manager view) imports
+  ui/protocol.js from here, and the absolute paths inside it resolve against
+  THIS origin, because a module specifier resolves against the importing
+  module's URL and not against the document's.  So these rewrites serve that
+  page too, and the trellis does not have to carry copies.
+*/
 server.addHandler( (req,res)=>{
-	if( req.url.startsWith( "/events")){
+	if( req.url.startsWith( "/events/" ) || req.url.startsWith( "/http-ws/" ) ){
 		req.url = "/../.." + req.url;
 	}
 	return false;
@@ -142,6 +161,7 @@ class Connection {
 	address = null;
 	system = null;
 	authed = false;
+	beat = null;   // liveness for this socket; see connect()
 	constructor( ws ) {
 		this.ws = ws;
 		this.address = ws.connection.remoteAddress;
@@ -159,10 +179,18 @@ function handleStart( ws, msg, msg_ ) {
 			task.start();
 		}
 	} else {
+		// `remote.connection` was read before the test below, so a command
+		// aimed at a system that has gone threw here instead of answering with
+		// the `delete` that tells the asker its row is stale - and a page
+		// pressing a button on a box that just went away is the ordinary case,
+		// not a strange one.
 		const remote = local.systems.find( system=>system.id === msg.system );
-		console.log( "Got remote:", remote, remote.connection );
-		if( remote ) remote.connection.ws.send( msg_ );
-		else ws.send( JSOX.stringify( {op:"delete", id: msg.id } ) );
+		if( remote && remote.connection && remote.connection.ws )
+			remote.connection.ws.send( msg_ );
+		else {
+			console.log( "Told to", msg.op, "on a system I can't reach:", msg.system );
+			ws.send( JSOX.stringify( {op:"delete", id: msg.id } ) );
+		}
 	}
 
 }
@@ -187,10 +215,18 @@ function handleRestart( ws, msg, msg_ ) {
 			task.restartNow();
 		}
 	} else {
+		// `remote.connection` was read before the test below, so a command
+		// aimed at a system that has gone threw here instead of answering with
+		// the `delete` that tells the asker its row is stale - and a page
+		// pressing a button on a box that just went away is the ordinary case,
+		// not a strange one.
 		const remote = local.systems.find( system=>system.id === msg.system );
-		console.log( "Got remote:", remote, remote.connection );
-		if( remote ) remote.connection.ws.send( msg_ );
-		else ws.send( JSOX.stringify( {op:"delete", id: msg.id } ) );
+		if( remote && remote.connection && remote.connection.ws )
+			remote.connection.ws.send( msg_ );
+		else {
+			console.log( "Told to", msg.op, "on a system I can't reach:", msg.system );
+			ws.send( JSOX.stringify( {op:"delete", id: msg.id } ) );
+		}
 	}
 }
 
@@ -343,6 +379,28 @@ function upstreamView( task ) {
 	       , started: task.started, ended: task.ended };
 }
 
+// Fold a status report from a system below into the copy of its task list kept
+// here.  Every state field, not just `running`: a task that failed, is
+// stopping, or is waiting on a dependency is not the same as one that is simply
+// not running, and the times are what the Changed and Run Time columns read.
+function applyRemoteStatus( msg ) {
+	const STATE = [ "running", "starting", "waiting", "stopping", "stopped"
+	              , "failed", "ready", "probe", "started", "ended" ];
+	const systems = msg.system
+		? local.systems.filter( system=>system.id === msg.system )
+		: local.systems;   // an older downstream names no system
+	for( const system of systems ) {
+		if( !system.tasks ) continue;
+		for( const task of system.tasks ) {
+			if( task.id !== msg.id ) continue;
+			for( const field of STATE )
+				if( field in msg ) task[field] = msg[field];
+			return true;
+		}
+	}
+	return false;
+}
+
 // The message as upstream should see it.  With disallowUpstreamTaskManagment
 // every task carried in a message is reduced to its upstreamView; otherwise
 // the message goes as is.  Only object messages are inspected - the string
@@ -370,12 +428,34 @@ function connectToCore() {
 		) ) )
 		local.upstreamWS = ws;
 	}
-	ws.onmessage = (msg)=>handleMessage(ws,msg);
-	ws.onclose = (code,reason)=>{
-		console.log( "Disconnected from upstream" );
-		local.upstreamWS = null;
+	// A master that goes away without closing (reboot, network pulled) leaves
+	// this socket open forever, so this manager keeps writing status into a
+	// hole and never reconnects to the master that came back.  The master
+	// serves the ping; this answers it and watches for the next one.
+	let beat = null;
+	ws.onmessage = (msg_)=>{
+		// a bare string, not JSOX - handled before anything tries to parse it
+		if( beat && beat.receive( msg_ ) ) return;
+		handleMessage(ws,msg_);
+	};
+	// A close frame sent down a socket whose far end is already gone is never
+	// answered either, and onclose can be minutes behind it, so the heartbeat
+	// does the whole teardown rather than waiting to be told.
+	let gone = false;
+	function lost( why ) {
+		if( gone ) return;
+		gone = true;
+		if( beat ) beat.stop();
+		console.log( "Disconnected from upstream:", why );
+		if( local.upstreamWS === ws ) local.upstreamWS = null;
+		try { ws.close( 4000, why ); } catch( err ) {}
 		setTimeout( connectToCore, 5000 );
 	}
+	beat = answerHeartbeat( { name: "upstream " + (config.upstreamServer||"localhost:8089")
+	      , send: ( msg )=>ws.send( msg )
+	      , close: ()=>lost( "No heartbeat" )
+	      } );
+	ws.onclose = (code,reason)=>lost( reason || "closed" );
 }
 
 //console.log( "Upstream?", config.useUpstream, config.upstreamServer )
@@ -456,7 +536,10 @@ function startTasks() {
 //setTimeout( ()=>{console.log( "Timeout closing" )}, 5000 );
 
 export function send( msg_ ) {
-	// should append my system id
+	// Messages that name a task say which system it is on themselves (see
+	// sendStatus, and the addTask/updateTask/deleteTask calls below); this does
+	// not stamp one on, because a message relayed from a system below has to
+	// keep the id of the system it came from.
 	// broadcasts reach only sockets that may see state (see authorized()), and
 	// upstream sees a task only as much as forUpstream() lets it
 	if( "string" === typeof msg_ ) {
@@ -478,6 +561,30 @@ function accept( ws ) {
 
 
 
+/*
+  Every system that reached this manager through `gone` - at any depth, since a
+  system that reports to a system that reports to us is still only reachable
+  over that one socket.  They are dropped from local.systems and returned so
+  the caller can tell the pages about each of them.
+*/
+function removeSystemsUnder( gone ) {
+	const dropped = [];
+	let found = true;
+	const lost = [ gone ];
+	while( found ) {
+		found = false;
+		for( let n = local.systems.length - 1; n >= 0; n-- ) {
+			const system = local.systems[n];
+			if( lost.indexOf( system.upstream ) < 0 ) continue;
+			local.systems.splice( n, 1 );
+			lost.push( system );
+			dropped.push( system );
+			found = true;
+		}
+	}
+	return dropped;
+}
+
 function connect( ws ) {
 	//console.log( "Connect ws:", ws.headers );
 	const connection = new Connection( ws );
@@ -486,19 +593,43 @@ function connect( ws ) {
 	// a Connection is in hand - task.mjs's stopping broadcast included
 	connection.authed = !server.login;
 	const protocol = ws.headers["Sec-WebSocket-Protocol"];
+	// Every socket here gets a heartbeat.  For a reporting manager it is the
+	// only thing that ever notices the machine is gone - without it the system
+	// stayed in local.systems with its last known task states, and the master's
+	// page kept a tab for a box that was powered off.  For a page it keeps the
+	// log relays and connection list from filling with sockets nobody is at.
+	const beat = serveHeartbeat( { name: protocol + " " + connection.address
+	      // the cadence is this manager's own: these sockets are a liveness
+	      // display, so the default 25s+20s would leave a dead box looking
+	      // healthy for the better part of a minute.
+	      , interval: ( "pingInterval" in config ) ? config.pingInterval : 5000
+	      , timeout:  ( "pingTimeout"  in config ) ? config.pingTimeout  : 5000
+	      , send: ( msg )=>{ if( ws.readyState === 1 ) ws.send( msg ); }
+	      , close: ( code, reason )=>{
+			console.log( "No heartbeat from", protocol, connection.address );
+			try { ws.close( code, reason ); } catch( err ) {}
+			// onclose is not reliable for a far end that is already gone
+			handleClose( code, reason );
+		}
+	      } );
+	connection.beat = beat;
 	if( protocol === "task-proxy" ) {
 		//console.log( "Remote system connection..." );
 		// handleMessage() guards itself; this one did not, so a throw mid-case
 		// skipped the upstream/downstream forwarding at the end of the case.
 		ws.onmessage = (msg_)=>{
 			try {
+				if( beat.receive( msg_ ) ) return;
 				handleProxyMessage( msg_ );
 			} catch( err ) {
 				console.log( "Error handling proxy message:", err );
 			}
 		};
 	} else if( protocol === "tasks" ) { // client UI
-		ws.onmessage = (msg)=>handleMessage(ws,msg);
+		ws.onmessage = (msg)=>{
+			if( beat.receive( msg ) ) return;
+			handleMessage(ws,msg);
+		};
 		console.log( "Adding task info connection...");
 		local.connections.push( connection );
 		// With a login provider installed (server.login, from a setupLogin
@@ -571,20 +702,20 @@ function connect( ws ) {
 		}
 		break;
 		case "status": {
-			// update internal version of statuses.
-			for( let n = 0; n < local.systems.length; n++ ) {
-				const system = local.systems[n];
-				if( system.id === msg.system ) {
-					for( let task of system.tasks ) {
-						if( task.id === msg.id ) {
-							task.running = msg.running;
-						}
-					}
-				}
-			}
-			// send to all other connections a status update...
-			// msg.system should be a remote system id, but I don't hae to insert it based on
-			// connection.system.id
+			// Update this manager's own copy of that system's list.  It is what
+			// a page loaded later is handed (see sendTasksTo), so a status that
+			// does not land here is a row that is wrong for everyone who was
+			// not already watching.
+			//
+			// Only `running` used to be copied, and only when msg.system
+			// matched - which it never did, because a downstream's status
+			// carried no system id at all until sendStatus() started sending
+			// one.  An older downstream still sends none, so fall back to
+			// finding the task by id: an id is unique across systems here.
+			applyRemoteStatus( msg );
+			// and on to everything watching here, unchanged: it names the
+			// system it came from, so a page can place it without knowing
+			// which socket carried it
 			if( local.upstreamWS ) local.upstreamWS.send( msg_ );
 			send( msg_ );
 			break;
@@ -651,15 +782,27 @@ function connect( ws ) {
 	}
 
 
+	let closed = false;
 	function handleClose( code, reason ) {
+		// the heartbeat calls this directly as well as the socket closing
+		if( closed ) return;
+		closed = true;
+		beat.stop();
 		if( protocol === "task-proxy"){
 			// need to forget this system.
 			const systemindex = local.systems.findIndex( system=>system.connection === connection );
 			//console.log( "did we find proxy connection?", systemindex);
 			if( systemindex >= 0 ) {
-				local.systems.splice( systemindex, 1 );
+				const gone = local.systems.splice( systemindex, 1 )[0];
 				//console.log( "connection to:", connection.system );
-				send( {op:"deleteSystem", id: connection.system.id});
+				// Everything that reported to that system is reached only
+				// through it, so it is gone too.  They were left in
+				// local.systems with their tabs on every page, and the ids kept
+				// resolving, so a control aimed at one was sent into a socket
+				// that no longer went anywhere.
+				for( const below of removeSystemsUnder( gone ) )
+					send( {op:"deleteSystem", id: below.id});
+				send( {op:"deleteSystem", id: gone.id});
 			}
 		}
 		console.log( "Client disconnect:", code, reason );
