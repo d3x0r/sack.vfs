@@ -34881,56 +34881,56 @@ typedef int check_this_variable;
 // these should not be used - but rather use the interface defined below
 // (the ones not prefixed by ActImage_ - except for ActImage_Init, which
 // may(should) be called before any other function.
-#define REND_PROC_ALIAS(name) ((USE_RENDER_INTERFACE)->_##name)
+#define REND_PROC_ALIAS(name) ((!USE_RENDER_INTERFACE)||(!(USE_RENDER_INTERFACE)->_##name))?0:(USE_RENDER_INTERFACE)->_##name
 #define REND_PROC_ALIAS_VOID(name) if(USE_RENDER_INTERFACE)(USE_RENDER_INTERFACE)->_##name
-#define SetApplicationTitle       REND_PROC_ALIAS(SetApplicationTitle)
-#define SetRendererTitle       REND_PROC_ALIAS(SetRendererTitle)
-#define SetApplicationIcon        REND_PROC_ALIAS(SetApplicationIcon)
-#define GetDisplaySize            REND_PROC_ALIAS(GetDisplaySize)
-#define GetDisplaySizeEx            REND_PROC_ALIAS(GetDisplaySizeEx)
-#define MarkDisplayUpdated            REND_PROC_ALIAS(MarkDisplayUpdated)
-#define SetDisplaySize            REND_PROC_ALIAS(SetDisplaySize)
-#define GetDisplayPosition        REND_PROC_ALIAS(GetDisplayPosition)
-#define IssueUpdateLayeredEx      REND_PROC_ALIAS(IssueUpdateLayeredEx)
+#define SetApplicationTitle       REND_PROC_ALIAS_VOID(SetApplicationTitle)
+#define SetRendererTitle       REND_PROC_ALIAS_VOID(SetRendererTitle)
+#define SetApplicationIcon        REND_PROC_ALIAS_VOID(SetApplicationIcon)
+#define GetDisplaySize            REND_PROC_ALIAS_VOID(GetDisplaySize)
+#define GetDisplaySizeEx            REND_PROC_ALIAS_VOID(GetDisplaySizeEx)
+#define MarkDisplayUpdated            REND_PROC_ALIAS_VOID(MarkDisplayUpdated)
+#define SetDisplaySize            REND_PROC_ALIAS_VOID(SetDisplaySize)
+#define GetDisplayPosition        REND_PROC_ALIAS_VOID(GetDisplayPosition)
+#define IssueUpdateLayeredEx      REND_PROC_ALIAS_VOID(IssueUpdateLayeredEx)
 #define MakeDisplayFrom        REND_PROC_ALIAS(MakeDisplayFrom)
 #define OpenDisplaySizedAt        REND_PROC_ALIAS(OpenDisplaySizedAt)
 #define OpenDisplayAboveSizedAt   REND_PROC_ALIAS(OpenDisplayAboveSizedAt)
 #define OpenDisplayAboveUnderSizedAt   REND_PROC_ALIAS(OpenDisplayAboveUnderSizedAt)
-#define CloseDisplay              REND_PROC_ALIAS(CloseDisplay)
-#define UpdateDisplayPortionEx    REND_PROC_ALIAS(UpdateDisplayPortionEx)
-#define UpdateDisplayEx             REND_PROC_ALIAS(UpdateDisplayEx)
-#define SetMousePosition          REND_PROC_ALIAS(SetMousePosition)
-#define GetMousePosition          REND_PROC_ALIAS(GetMousePosition)
-#define GetMouseState          REND_PROC_ALIAS(GetMouseState)
+#define CloseDisplay              REND_PROC_ALIAS_VOID(CloseDisplay)
+#define UpdateDisplayPortionEx    REND_PROC_ALIAS_VOID(UpdateDisplayPortionEx)
+#define UpdateDisplayEx             REND_PROC_ALIAS_VOID(UpdateDisplayEx)
+#define SetMousePosition          REND_PROC_ALIAS_VOID(SetMousePosition)
+#define GetMousePosition          REND_PROC_ALIAS_VOID(GetMousePosition)
+#define GetMouseState          REND_PROC_ALIAS_VOID(GetMouseState)
 #define EnableSpriteMethod          REND_PROC_ALIAS(EnableSpriteMethod)
-#define WinShell_AcceptDroppedFiles REND_PROC_ALIAS(WinShell_AcceptDroppedFiles)
-#define MoveDisplay               REND_PROC_ALIAS(MoveDisplay)
-#define MoveDisplayRel            REND_PROC_ALIAS(MoveDisplayRel)
-#define SizeDisplay               REND_PROC_ALIAS(SizeDisplay)
-#define Redraw               REND_PROC_ALIAS(Redraw)
-#define RequiresDrawAll()        (USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_RequiresDrawAll()):0
-#define SizeDisplayRel            REND_PROC_ALIAS(SizeDisplayRel)
-#define MoveSizeDisplay        REND_PROC_ALIAS(MoveSizeDisplay)
-#define MoveSizeDisplayRel        REND_PROC_ALIAS(MoveSizeDisplayRel)
-#define PutDisplayAbove           REND_PROC_ALIAS(PutDisplayAbove)
-#define PutDisplayIn           REND_PROC_ALIAS(PutDisplayIn)
+#define WinShell_AcceptDroppedFiles REND_PROC_ALIAS_VOID(WinShell_AcceptDroppedFiles)
+#define MoveDisplay               REND_PROC_ALIAS_VOID(MoveDisplay)
+#define MoveDisplayRel            REND_PROC_ALIAS_VOID(MoveDisplayRel)
+#define SizeDisplay               REND_PROC_ALIAS_VOID(SizeDisplay)
+#define Redraw               REND_PROC_ALIAS_VOID(Redraw)
+#define RequiresDrawAll()        ((USE_RENDER_INTERFACE)&&USE_RENDER_INTERFACE->_RequiresDrawAll)?((USE_RENDER_INTERFACE)->_RequiresDrawAll()):0
+#define SizeDisplayRel            REND_PROC_ALIAS_VOID(SizeDisplayRel)
+#define MoveSizeDisplay        REND_PROC_ALIAS_VOID(MoveSizeDisplay)
+#define MoveSizeDisplayRel        REND_PROC_ALIAS_VOID(MoveSizeDisplayRel)
+#define PutDisplayAbove           REND_PROC_ALIAS_VOID(PutDisplayAbove)
+#define PutDisplayIn           REND_PROC_ALIAS_VOID(PutDisplayIn)
 #define GetDisplayImage           REND_PROC_ALIAS(GetDisplayImage)
-#define LockRenderer              REND_PROC_ALIAS(LockRenderer)
-#define UnlockRenderer              REND_PROC_ALIAS(UnlockRenderer)
-#define SetCloseHandler           REND_PROC_ALIAS(SetCloseHandler)
-#define SetMouseHandler           REND_PROC_ALIAS(SetMouseHandler)
-#define SetHideHandler           REND_PROC_ALIAS(SetHideHandler)
-#define SetRestoreHandler           REND_PROC_ALIAS(SetRestoreHandler)
+#define LockRenderer              REND_PROC_ALIAS_VOID(LockRenderer)
+#define UnlockRenderer              REND_PROC_ALIAS_VOID(UnlockRenderer)
+#define SetCloseHandler           REND_PROC_ALIAS_VOID(SetCloseHandler)
+#define SetMouseHandler           REND_PROC_ALIAS_VOID(SetMouseHandler)
+#define SetHideHandler           REND_PROC_ALIAS_VOID(SetHideHandler)
+#define SetRestoreHandler           REND_PROC_ALIAS_VOID(SetRestoreHandler)
 #define AllowsAnyThreadToUpdate()          ((USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_AllowsAnyThreadToUpdate)?(USE_RENDER_INTERFACE)->_AllowsAnyThreadToUpdate():1:1)
 #define VidlibRenderAllowsCopy()        ((USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_VidlibRenderAllowsCopy)?(USE_RENDER_INTERFACE)->_VidlibRenderAllowsCopy():1:1)
 #ifndef __LINUX__
-#define SetTouchHandler           REND_PROC_ALIAS(SetTouchHandler)
-#define SetPenHandler           REND_PROC_ALIAS(SetPenHandler)
+#define SetTouchHandler           REND_PROC_ALIAS_VOID(SetTouchHandler)
+#define SetPenHandler           REND_PROC_ALIAS_VOID(SetPenHandler)
 #endif
-#define SetRedrawHandler          REND_PROC_ALIAS(SetRedrawHandler)
-#define SetKeyboardHandler        REND_PROC_ALIAS(SetKeyboardHandler)
-#define SetLoseFocusHandler       REND_PROC_ALIAS(SetLoseFocusHandler)
-#define SetDefaultHandler         REND_PROC_ALIAS(SetDefaultHandler)
+#define SetRedrawHandler          REND_PROC_ALIAS_VOID(SetRedrawHandler)
+#define SetKeyboardHandler        REND_PROC_ALIAS_VOID(SetKeyboardHandler)
+#define SetLoseFocusHandler       REND_PROC_ALIAS_VOID(SetLoseFocusHandler)
+#define SetDefaultHandler         REND_PROC_ALIAS_VOID(SetDefaultHandler)
 #define GetKeyText                REND_PROC_ALIAS(GetKeyText)
 #define HasFocus                  REND_PROC_ALIAS(HasFocus)
 #define SACK_Vidlib_ShowInputDevice REND_PROC_ALIAS( SACK_Vidlib_ShowInputDevice )
@@ -34940,40 +34940,38 @@ typedef int check_this_variable;
 #define IsKeyDown                 REND_PROC_ALIAS(IsKeyDown)
 #define KeyDown                   REND_PROC_ALIAS(KeyDown)
 #define DisplayIsValid            REND_PROC_ALIAS(DisplayIsValid)
-#define OwnMouseEx                REND_PROC_ALIAS(OwnMouseEx)
+#define OwnMouseEx                REND_PROC_ALIAS_VOID(OwnMouseEx)
 #define HideMouse(d)              ((USE_RENDER_INTERFACE&&USE_RENDER_INTERFACE->_HideMouse)?USE_RENDER_INTERFACE->_HideMouse(d):(void)0)
 #define ShowMouse(d,m)            ((USE_RENDER_INTERFACE&&USE_RENDER_INTERFACE->_ShowMouse)?USE_RENDER_INTERFACE->_ShowMouse(d,m):(void)0)
 #define RelativeMouse(d,e)        ((USE_RENDER_INTERFACE&&USE_RENDER_INTERFACE->_RelativeMouse)?USE_RENDER_INTERFACE->_RelativeMouse(d,e):(void)0)
 #define BeginCalibration          REND_PROC_ALIAS(BeginCalibration)
 #define SyncRender                REND_PROC_ALIAS(SyncRender)
 #define OkaySyncRender                REND_PROC_ALIAS(OkaySyncRender)
-#define HideDisplay               REND_PROC_ALIAS(HideDisplay)
+#define HideDisplay               REND_PROC_ALIAS_VOID(HideDisplay)
 #define IsDisplayHidden               REND_PROC_ALIAS(IsDisplayHidden)
 /* <combine sack::image::render::GetNativeHandle@PRENDERER>
    \ \                                                      */
 #define GetNativeHandle             REND_PROC_ALIAS(GetNativeHandle)
 //#define RestoreDisplay             REND_PROC_ALIAS(RestoreDisplay)
-#define RestoreDisplayEx             REND_PROC_ALIAS(RestoreDisplayEx)
+#define RestoreDisplayEx             REND_PROC_ALIAS_VOID(RestoreDisplayEx)
 #define MakeTopmost               REND_PROC_ALIAS_VOID(MakeTopmost)
 #define MakeAbsoluteTopmost               REND_PROC_ALIAS_VOID(MakeAbsoluteTopmost)
 #define IsTopmost               REND_PROC_ALIAS(IsTopmost)
 #define SetDisplayFade               REND_PROC_ALIAS(SetDisplayFade)
-#define ForceDisplayFocus         REND_PROC_ALIAS(ForceDisplayFocus)
-#define ForceDisplayFront       REND_PROC_ALIAS(ForceDisplayFront)
-#define ForceDisplayBack          REND_PROC_ALIAS(ForceDisplayBack)
-#define BindEventToKey          REND_PROC_ALIAS(BindEventToKey)
-#define UnbindKey               REND_PROC_ALIAS(UnbindKey)
+#define ForceDisplayFocus         REND_PROC_ALIAS_VOID(ForceDisplayFocus)
+#define ForceDisplayFront       REND_PROC_ALIAS_VOID(ForceDisplayFront)
+#define ForceDisplayBack          REND_PROC_ALIAS_VOID(ForceDisplayBack)
+#define BindEventToKey          REND_PROC_ALIAS_VOID(BindEventToKey)
+#define UnbindKey               REND_PROC_ALIAS_VOID(UnbindKey)
 #define IsTouchDisplay          REND_PROC_ALIAS(IsTouchDisplay)
 #define DisableMouseOnIdle      REND_PROC_ALIAS(DisableMouseOnIdle )
 #define SetDisplayNoMouse      REND_PROC_ALIAS(SetDisplayNoMouse )
-#define SetTouchHandler        REND_PROC_ALIAS(SetTouchHandler)
-#define SetPenHandler        REND_PROC_ALIAS(SetPenHandler)
 #define ReplyCloseDisplay      if(USE_RENDER_INTERFACE) if((USE_RENDER_INTERFACE)->_ReplyCloseDisplay) (USE_RENDER_INTERFACE)->_ReplyCloseDisplay
 #define SetClipboardEventCallback   REND_PROC_ALIAS( SetClipboardEventCallback )
 #define SetDisplayFullScreen    REND_PROC_ALIAS_VOID( SetDisplayFullScreen )
 #define SuspendSystemSleep      REND_PROC_ALIAS_VOID( SuspendSystemSleep )
 #define RenderIsInstanced()       ((USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_RenderIsInstanced)?(USE_RENDER_INTERFACE)->_RenderIsInstanced():0:0)
-#define SetDisplayCursor(n)           {if((USE_RENDER_INTERFACE)&&(USE_RENDER_INTERFACE)->_SetDisplayCursor)REND_PROC_ALIAS(SetDisplayCursor)(n);}
+#define SetDisplayCursor(n)           REND_PROC_ALIAS_VOID(SetDisplayCursor)
 #define IsDisplayRedrawForced(r)    ((USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_IsDisplayRedrawForced)?(USE_RENDER_INTERFACE)->_IsDisplayRedrawForced(r):0:0)
 #define BeginMoveDisplay(r)   ((USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_BeginMoveDisplay)?((USE_RENDER_INTERFACE)->_BeginMoveDisplay(r),1):0:0)
 #define BeginSizeDisplay(r,m)   ((USE_RENDER_INTERFACE)?((USE_RENDER_INTERFACE)->_BeginSizeDisplay)?((USE_RENDER_INTERFACE)->_BeginSizeDisplay(r,m),1):0:0)
@@ -42738,6 +42736,10 @@ static uintptr_t masks[33] = { makeULong(0), makeULong(0), makeULong(1), 0
 //#define CHUNK_SIZE(pData) ( ( (pData)?( (uint16_t*)(pData))[-1]:0 ) +offsetof( CHUNK, byData ) ) )
 #define CHUNK_SIZE ( offsetof( CHUNK, byData ) )
 #define MEM_SIZE  ( offsetof( MEM, pRoot ) )
+// What InitHeap() spends off the front of a fresh region before any of it can be
+// handed out: it removes sizeof(MEM), and then MEM_SIZE and the root chunk's own
+// header a second time.  So a region always hands out this much less than it maps,
+// and asking for a region exactly the size wanted gets one that cannot hold it.
 #define SPACE_OVERHEAD ( sizeof( MEM ) + MEM_SIZE + CHUNK_SIZE )
 // using lower level syslog bypasses some allocation requirements...
 //#undef lprintf
@@ -44311,6 +44313,10 @@ uintptr_t GetFileSize( int fd )
 		AddSpace( NULL, 0, 0, pMem, dwSize, TRUE );
 	}
 #endif
+	// A region smaller than its own bookkeeping cannot be a heap.  dwSize is
+	// unsigned, so without this the subtractions below wrap to a huge value and the
+	// root chunk claims to own memory that was never mapped -- SetHeapUnit() takes
+	// any size, and the first allocation out of such a heap writes past the end.
 	if( dwSize <= SPACE_OVERHEAD )
 	{
 		ll_lprintf( "Region of %" _PTRSZVALfs " bytes is too small to be a heap; %" _PTRSZVALfs " of it would go to its own tracking."
@@ -44535,6 +44541,7 @@ POINTER HeapAllocateAlignedEx( PMEM pHeap, size_t dwSize, uint16_t alignment DBG
 		PSPACE pMemSpace;
 		uint32_t dwPad = 0;
 		uint32_t dwMin = 0;
+ // how many times this request has mapped a new region
 		int nExpands = 0;
 		intptr_t mask;
 		if( alignment > ( sizeof( masks ) / sizeof( masks[0] ) ) )
@@ -44667,8 +44674,20 @@ POINTER HeapAllocateAlignedEx( PMEM pHeap, size_t dwSize, uint16_t alignment DBG
 		}
 		if( !pc )
 		{
+			// The request has to fit in what a region hands out, not in what it maps.
+			// This compared against SYSTEM_CAPACITY itself, so a request within
+			// SPACE_OVERHEAD of it -- from about 524080 to 524288 bytes with the
+			// default 512K unit -- asked for a region of exactly SYSTEM_CAPACITY,
+			// got one whose root chunk was smaller than the request, failed the
+			// search, and arrived back here to map another one just like it.  That
+			// repeated until the system refused, so an allocation of about half a
+			// megabyte took every mapping it could get and then failed anyway with
+			// "Failed to expand space by 524288".
 			if( dwSize + SPACE_OVERHEAD <= SYSTEM_CAPACITY )
 			{
+				// One expansion is enough: the region above is built to hold dwSize,
+				// so the retry can only come back empty if another thread took it
+				// first.  Bounded so that a miscalculation here can never spin.
 				if( nExpands++ < 4 && ExpandSpace( pMem, SYSTEM_CAPACITY ) )
 					goto search_for_free_memory;
 			}
@@ -62503,6 +62522,20 @@ void ProcessURL_CGI( struct HttpState *pHttpState, PLIST *cgi_fields,PTEXT *ppar
 			next = NEXTLINE( next );
 		SegBreak( next );
 		PTEXT value = ( next = NEXTLINE( next ) );
+		// "name=" with another parameter behind it has no value segment, so
+		// this lands on the '&' that ends the pair -- and the SegBreak below
+		// then cuts the chain BEFORE that segment rather than after it, so
+		// nothing ever cuts its tail.  BuildLine() walks forward from the
+		// segment it is given and LineRelease() frees the whole chain, so
+		// "?uid=&pin=&once=1" gave uid the value "&pin=&once=1" and then
+		// freed every segment behind it; the loop walked freed memory from
+		// there on and the service died on "Block is already Free!".
+		// An absent value is NULL, as it already is for a "name=" at the very
+		// end of the string.  '=' is tested too for the same reason, though
+		// only '&' can stand here.
+		if( value && GetTextSize( value ) == 1
+		 && ( GetText( value )[0] == '&' || GetText( value )[0] == '=' ) )
+			value = NULL;
 		while( next && GetText( next )[0] != '&' )
 			next = NEXTLINE( next );
 		if( next ) SegBreak( next );
@@ -72621,12 +72654,12 @@ void getJson6Ticks( int *tickBuf ) {
 struct json_parse_state *json6_get_message_parser( void ) {
 	//lprintf( "Return simple json6 parser:%p", jpsd.pendingParsers6 );
 	//DebugBreak();
- // need to pass this a message to find the thing.
 	// the list holds `struct pendingParser`, whose first member is the message rather
 	// than the state, so casting the node to a parse state handed back something whose
 	// first field was a PDATALIST*.  No caller has ever used this, which is why it went
 	// unnoticed.
 	{
+ // need to pass this a message to find the thing.
 		struct pendingParser* pp = (struct pendingParser*)GetLink( &jpsd.pendingParsers6, 0 );
 		return pp ? pp->state : NULL;
 	}
