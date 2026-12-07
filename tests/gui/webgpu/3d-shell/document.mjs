@@ -21,11 +21,17 @@ const document = {
 };
 
 function	createElement( type, opts ) {
-		console.log( "create a:", type );
 		
 		if( type === "canvas" ) {
 			return new threeSackRenderer( opts );
 		} else {
+			switch( type ) {
+			case "BODY":
+				break;
+			default:
+				console.log( "create a null/empty control:", type );
+				break;
+			}
 			return {
 				tag: type,
 				appendChild( c ) {
@@ -46,9 +52,9 @@ export  class threeSackRenderer extends sack.Renderer {
         #device = null;
 	constructor( opts ) {
 		opts = opts || {};
-		console.log( "This window should be sized 800 600, and WS_EX_NOREDIRECTIONBITMAP", sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT.toString(16) );
+		//console.log( "This window should be sized 800 600, and WS_EX_NOREDIRECTIONBITMAP", sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT.toString(16) );
 		const displayMonitor = sack.Task.getDisplays().device.find( d=>d.primary );
-		console.log( displayMonitor );
+		//console.log( displayMonitor );
 		super( 'hello', displayMonitor.width/2 - (opts.width||800)/2
 				, displayMonitor.height/2 - (opts.height||600)/2, (opts.width||800), (opts.height||600), null
 				, sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT );
@@ -105,7 +111,7 @@ export  class threeSackRenderer extends sack.Renderer {
 		// this is just rendered 3d mode out - can use vulkan driver here.
 		return this.#configured || 
 			sack.gpu.requestAdapter({backendType:"vulkan"}).then( (adapter)=>{
-				console.log( "Got back adapter:", adapter.info );
+				//console.log( "Got back adapter:", adapter.info );
 				return adapter.requestDevice({
 				    //     requiredFeatures: [ 'shared-texture-memory-d3d12-resource' ],
 				    dawnToggles: { enabled: [ /*'allow_unsafe_apis' */   // this is for d3d12-resource enable
