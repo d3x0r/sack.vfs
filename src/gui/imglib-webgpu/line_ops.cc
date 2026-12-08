@@ -21,14 +21,12 @@ static inline LOGICAL line_is_gpu_target( Image img )
 	return ( img->flags & IF_FLAG_FINAL_RENDER ) && !( img->flags & IF_FLAG_IN_MEMORY );
 }
 
+// Local pixels pass through; see px_to_ndc in image_ops.cc.
 static inline void line_px_to_ndc( Image dest, float x, float y, float *nx, float *ny )
 {
-	float W = (float)dest->real_width;
-	float H = (float)dest->real_height;
-	if( W <= 0 ) W = 1;
-	if( H <= 0 ) H = 1;
-	*nx = (x / W) * 2.0f - 1.0f;
-	*ny = 1.0f - (y / H) * 2.0f;
+	(void)dest;
+	*nx = x;
+	*ny = y;
 }
 
 static inline struct webgpu_op_list *line_fresh_ops( struct webgpu_per_image *pi )
@@ -56,6 +54,7 @@ void CPROC wgpu_do_hline( Image img, int32_t y, int32_t xfrom, int32_t xto, CDAT
 	if( xto < xfrom ) { int32_t t = xfrom; xfrom = xto; xto = t; }
 	struct webgpu_per_image *pi = webgpu_per_image_get( img );
 	if( !pi ) return;
+	webgpu_pi_lock lock( pi );
 	struct webgpu_op_list *ops = line_fresh_ops( pi );
 	float x0, y0, x1, y1;
 	line_px_to_ndc( img, (float)xfrom,       (float)y,       &x0, &y0 );
@@ -74,9 +73,10 @@ void CPROC wgpu_do_vline( Image img, int32_t x, int32_t yfrom, int32_t yto, CDAT
 	if( yto < yfrom ) { int32_t t = yfrom; yfrom = yto; yto = t; }
 	struct webgpu_per_image *pi = webgpu_per_image_get( img );
 	if( !pi ) return;
+	webgpu_pi_lock lock( pi );
 	struct webgpu_op_list *ops = line_fresh_ops( pi );
 	float x0, y0, x1, y1;
-	line_px_to_ndc( img, (float)x,        (float)yfrom,      &x0, &y0 );
+	line_px_to_ndc( img, (float)x,       (float)yfrom,      &x0, &y0 );
 	line_px_to_ndc( img, (float)(x + 1),  (float)(yto + 1),  &x1, &y1 );
 	webgpu_op_list_solid_quad( ops, x0, y0, x1, y1, (uint32_t)c );
 	pi->dirty_ = 1;
@@ -109,6 +109,7 @@ void CPROC wgpu_do_line( Image img, int32_t x1, int32_t y1, int32_t x2, int32_t 
 	}
 	struct webgpu_per_image *pi = webgpu_per_image_get( img );
 	if( !pi ) return;
+	webgpu_pi_lock lock( pi );
 	struct webgpu_op_list *ops = line_fresh_ops( pi );
 
 	// Compute perpendicular pixel offset of half a pixel each side

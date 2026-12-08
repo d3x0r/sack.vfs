@@ -68,48 +68,87 @@ fn resolve_color(packed : u32) -> vec4<f32> {
         let idx : u32 = packed & 0x0Fu;
         return palette.colors[idx];
     }
-    let r = f32((packed       ) & 0xFFu) / 255.0;
+    // CDATA is AARRGGBB (colordef.h, non-_OPENGL_DRIVER build).
+    let r = f32((packed >> 16u) & 0xFFu) / 255.0;
     let g = f32((packed >>  8u) & 0xFFu) / 255.0;
-    let b = f32((packed >> 16u) & 0xFFu) / 255.0;
+    let b = f32((packed       ) & 0xFFu) / 255.0;
     let af = f32(a) / 255.0;
     return vec4<f32>(r, g, b, af);
 }
 
+// Per-image draw state, written by the frame walker each frame (only when it
+// changes). Vertices are in image-local pixels; mvp takes them to clip space
+// (HUD: ortho * offset; world: proj * view * pose * offset). clip is the
+// visible rect in the same local pixels -- the image intersected with every
+// ancestor -- replacing the viewport, which can't clip a posed quad.
+struct Draw {
+    mvp  : mat4x4<f32>,
+    clip : vec4<f32>,   // x0, y0, x1, y1 (local pixels, x1/y1 exclusive)
+};
+@group(1) @binding(0) var<uniform> draw : Draw;
+
+fn to_clip(pos : vec2<f32>) -> vec4<f32> {
+    return draw.mvp * vec4<f32>(pos, 0.0, 1.0);
+}
+// World panels drawn into a float (linear working space) target -- three's
+// offscreen scene buffer -- must emit linear color: three's output pass
+// applies the sRGB transfer, which would otherwise brighten them twice.
+// Set per pipeline; every fragment entry uses it (Dawn rejects a pipeline
+// constant its entry point doesn't reference).
+override LINEAR_OUT : bool = false;
+fn out_rgb(c : vec3<f32>) -> vec3<f32> {
+    if (!LINEAR_OUT) { return c; }
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+fn clip_test(local : vec2<f32>) {
+    if (local.x < draw.clip.x || local.y < draw.clip.y ||
+        local.x >= draw.clip.z || local.y >= draw.clip.w) {
+        discard;
+    }
+}
+
 struct VsSolidIn  { @location(0) pos : vec2<f32>, @location(1) color : u32, };
-struct VsSolidOut { @builtin(position) clip_pos : vec4<f32>, @location(0) color : vec4<f32>, };
+struct VsSolidOut { @builtin(position) clip_pos : vec4<f32>, @location(0) color : vec4<f32>, @location(7) local : vec2<f32>, };
 @vertex fn vs_solid(in : VsSolidIn) -> VsSolidOut {
     var o : VsSolidOut;
-    o.clip_pos = vec4<f32>(in.pos, 0.0, 1.0);
+    o.clip_pos = to_clip(in.pos);
+    o.local    = in.pos;
     o.color    = resolve_color(in.color);
     return o;
 }
 @fragment fn fs_solid(in : VsSolidOut) -> @location(0) vec4<f32> {
+    clip_test(in.local);
     // Premultiplied output to match the pipeline's blend state.
-    return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
+    return vec4<f32>(out_rgb(in.color.rgb) * in.color.a, in.color.a);
 }
 
-@group(1) @binding(0) var samp : sampler;
-@group(1) @binding(1) var tex  : texture_2d<f32>;
+@group(2) @binding(0) var samp : sampler;
+@group(2) @binding(1) var tex  : texture_2d<f32>;
 
 struct VsTexIn  { @location(0) pos : vec2<f32>, @location(1) uv : vec2<f32>, @location(2) tint : u32, };
-struct VsTexOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : vec2<f32>, @location(1) tint : vec4<f32>, };
+struct VsTexOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : vec2<f32>, @location(1) tint : vec4<f32>, @location(7) local : vec2<f32>, };
 @vertex fn vs_textured(in : VsTexIn) -> VsTexOut {
     var o : VsTexOut;
-    o.clip_pos = vec4<f32>(in.pos, 0.0, 1.0);
+    o.clip_pos = to_clip(in.pos);
+    o.local = in.pos;
     o.uv = in.uv; o.tint = resolve_color(in.tint);
     return o;
 }
 @fragment fn fs_textured(in : VsTexOut) -> @location(0) vec4<f32> {
-    let c = textureSample(tex, samp, in.uv) * in.tint;
+    clip_test(in.local);
+    let c = textureSample(tex, samp, in.uv / vec2<f32>(textureDimensions(tex))) * in.tint;
     // Premultiplied output to match the pipeline's blend state.
-    return vec4<f32>(c.rgb * c.a, c.a);
+    return vec4<f32>(out_rgb(c.rgb) * c.a, c.a);
 }
 
 struct VsMultiIn  { @location(0) pos : vec2<f32>, @location(1) uv : vec2<f32>, @location(2) shadeR : u32, @location(3) shadeG : u32, @location(4) shadeB : u32, };
-struct VsMultiOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : vec2<f32>, @location(1) shadeR : vec4<f32>, @location(2) shadeG : vec4<f32>, @location(3) shadeB : vec4<f32>, };
+struct VsMultiOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : vec2<f32>, @location(1) shadeR : vec4<f32>, @location(2) shadeG : vec4<f32>, @location(3) shadeB : vec4<f32>, @location(7) local : vec2<f32>, };
 @vertex fn vs_multi(in : VsMultiIn) -> VsMultiOut {
     var o : VsMultiOut;
-    o.clip_pos = vec4<f32>(in.pos, 0.0, 1.0);
+    o.clip_pos = to_clip(in.pos);
+    o.local = in.pos;
     o.uv = in.uv;
     o.shadeR = resolve_color(in.shadeR);
     o.shadeG = resolve_color(in.shadeG);
@@ -117,29 +156,33 @@ struct VsMultiOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : v
     return o;
 }
 @fragment fn fs_multi(in : VsMultiOut) -> @location(0) vec4<f32> {
-    let t = textureSample(tex, samp, in.uv);
+    clip_test(in.local);
+    let t = textureSample(tex, samp, in.uv / vec2<f32>(textureDimensions(tex)));
     let rgb = t.r * in.shadeR.rgb + t.g * in.shadeG.rgb + t.b * in.shadeB.rgb;
-    return vec4<f32>(rgb * t.a, t.a);
+    return vec4<f32>(out_rgb(rgb) * t.a, t.a);
 }
 
-@group(1) @binding(2) var tex_normal : texture_2d<f32>;
-struct VsNormalOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : vec2<f32>, @location(1) tint : vec4<f32>, };
+@group(2) @binding(2) var tex_normal : texture_2d<f32>;
+struct VsNormalOut { @builtin(position) clip_pos : vec4<f32>, @location(0) uv : vec2<f32>, @location(1) tint : vec4<f32>, @location(7) local : vec2<f32>, };
 @vertex fn vs_normal(in : VsTexIn) -> VsNormalOut {
     var o : VsNormalOut;
-    o.clip_pos = vec4<f32>(in.pos, 0.0, 1.0);
+    o.clip_pos = to_clip(in.pos);
+    o.local = in.pos;
     o.uv = in.uv; o.tint = resolve_color(in.tint);
     return o;
 }
 @fragment fn fs_normal(in : VsNormalOut) -> @location(0) vec4<f32> {
-    let diffuse = textureSample(tex,        samp, in.uv);
-    let n_raw   = textureSample(tex_normal, samp, in.uv).rgb;
+    clip_test(in.local);
+    let uv      = in.uv / vec2<f32>(textureDimensions(tex));   // uv arrives in texels
+    let diffuse = textureSample(tex,        samp, uv);
+    let n_raw   = textureSample(tex_normal, samp, uv).rgb;
     let normal  = normalize(n_raw * 2.0 - vec3<f32>(1.0));
     let l_dir   = normalize(lighting.light_dir.xyz);
     let lambert = max(dot(normal, l_dir), 0.0);
     let ambient = lighting.ambient_color.rgb * lighting.ambient_color.a;
     let direct  = lighting.light_color.rgb * lambert;
     let lit     = vec4<f32>(diffuse.rgb * (ambient + direct), diffuse.a) * in.tint;
-    return vec4<f32>(lit.rgb * lit.a, lit.a);
+    return vec4<f32>(out_rgb(lit.rgb) * lit.a, lit.a);
 }
 )WGSL";
 
@@ -162,6 +205,7 @@ static WGPUTextureFormat default_surface_format( void )
 // ----------------------------------------------------------------------
 
 static int g_pipelines_built = 0;
+static int g_resources_built = 0;   // shader module, layouts, samplers, buffers
 static WGPUShaderModule g_shader_module = NULL;
 static WGPUPipelineLayout g_pipeline_layout_simple = NULL;  // bgl_globals_ + bgl_texture_
 static WGPUPipelineLayout g_pipeline_layout_normal = NULL;  // bgl_globals_ + bgl_texture_normal_
@@ -173,30 +217,48 @@ static WGPUPipelineLayout g_pipeline_layout_solid  = NULL;  // bgl_globals_ only
 // so setPipeline inside the bundle encoder doesn't fail validation.
 static WGPUTextureFormat g_pipelines_depth_format = WGPUTextureFormat_Undefined;
 
-// Populated by make_depth_stencil_state when surface has depth. Read-only
-// + always-compare + no-stencil = "we don't touch depth/stencil but we
-// declare the attachment exists so we're pass-compatible."
-static WGPUDepthStencilState g_dss;
+// What the world-panel pipelines were last built for (ensure_world_pipelines).
+static uint32_t          g_world_built_gen   = (uint32_t)-1;
+static WGPUTextureFormat g_world_built_depth = WGPUTextureFormat_Undefined;
 
-// Returns &g_dss when depth attachment exists, NULL otherwise. The
-// pipeline descriptor's `depthStencil` field is nullable; leaving it
+// Populated by make_depth_stencil_state when surface has depth. Index 0 is
+// the HUD: read-only + always-compare -- "we don't touch depth but declare
+// the attachment so we're pass-compatible." Index 1 is a world panel:
+// still read-only, but depth-TESTED against the 3D scene so geometry in
+// front of a panel hides it. No depth writes in either: world panels are
+// drawn last in the pass, sorted back-to-front, so nothing later needs
+// their depth, and painter's order within a panel stays exact (no
+// z-fighting between a window's background and its controls).
+static WGPUDepthStencilState g_dss[2];
+
+// Returns the depth state when a depth attachment exists, NULL otherwise.
+// The pipeline descriptor's `depthStencil` field is nullable; leaving it
 // NULL means "no depth-stencil state" which is what pure-2D wants.
-static WGPUDepthStencilState *make_depth_stencil_state( void )
+static WGPUDepthStencilState *make_depth_stencil_state( int world, WGPUTextureFormat depth_fmt )
 {
-	if( l.surface_depth_format_ == WGPUTextureFormat_Undefined )
+	if( depth_fmt == WGPUTextureFormat_Undefined )
 		return NULL;
-	MemSet( &g_dss, 0, sizeof( g_dss ) );
-	g_dss.format              = l.surface_depth_format_;
-	g_dss.depthWriteEnabled   = WGPUOptionalBool_False;        // read-only
-	g_dss.depthCompare        = WGPUCompareFunction_Always;    // never reject
-	g_dss.stencilReadMask     = 0xFFFFFFFF;
-	g_dss.stencilWriteMask    = 0xFFFFFFFF;
-	g_dss.stencilFront.compare     = WGPUCompareFunction_Always;
-	g_dss.stencilFront.failOp      = WGPUStencilOperation_Keep;
-	g_dss.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
-	g_dss.stencilFront.passOp      = WGPUStencilOperation_Keep;
-	g_dss.stencilBack              = g_dss.stencilFront;
-	return &g_dss;
+	WGPUDepthStencilState *d = &g_dss[ world ? 1 : 0 ];
+	MemSet( d, 0, sizeof( *d ) );
+	d->format              = depth_fmt;
+	d->depthWriteEnabled   = WGPUOptionalBool_False;        // read-only
+	// three.js' WebGPU backend uses a standard (not reversed) [0,1] depth
+	// range by default; LessEqual passes a panel lying exactly on a surface.
+	// Diagnostic switch: 0 makes world panels skip the depth test (draw over
+	// the scene) -- isolates "depth rejects it" from "never rasterised".
+	static int world_depth_test = -1;
+	if( world_depth_test < 0 )
+		world_depth_test = (int)SACK_GetProfileInt( GetProgramName(), "SACK/Image Library/WebGPU/World depth test", 1 );
+	d->depthCompare        = ( world && world_depth_test ) ? WGPUCompareFunction_LessEqual
+	                                                       : WGPUCompareFunction_Always;
+	d->stencilReadMask     = 0xFFFFFFFF;
+	d->stencilWriteMask    = 0xFFFFFFFF;
+	d->stencilFront.compare     = WGPUCompareFunction_Always;
+	d->stencilFront.failOp      = WGPUStencilOperation_Keep;
+	d->stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+	d->stencilFront.passOp      = WGPUStencilOperation_Keep;
+	d->stencilBack              = d->stencilFront;
+	return d;
 }
 
 static WGPUSampler make_sampler( WGPUFilterMode filter )
@@ -277,8 +339,31 @@ static WGPUColorTargetState color_target( WGPUTextureFormat fmt, WGPUBlendState 
 	return cts;
 }
 
-static WGPURenderPipeline make_pipeline_solid( WGPUTextureFormat fmt )
+// What a pipeline is built for: color target, depth (Undefined = none),
+// sample count, and whether the shaders emit linear color (LINEAR_OUT).
+struct pipe_target {
+	WGPUTextureFormat color;
+	WGPUTextureFormat depth;
+	uint32_t          samples;
+	int               world;
+	int               linear;
+};
+
+// Fill the parts every pipeline shares from the target.
+static void apply_target( WGPURenderPipelineDescriptor *pd, WGPUFragmentState *fs,
+                          WGPUConstantEntry *ce, const struct pipe_target *t )
 {
+	ce->key   = WGPUStringView{ "LINEAR_OUT", WGPU_STRLEN };
+	ce->value = t->linear ? 1.0 : 0.0;
+	fs->constantCount = 1;
+	fs->constants     = ce;
+	pd->depthStencil      = make_depth_stencil_state( t->world, t->depth );
+	pd->multisample.count = t->samples ? t->samples : 1;
+}
+
+static WGPURenderPipeline make_pipeline_solid( const struct pipe_target *t )
+{
+	WGPUTextureFormat fmt = t->color;
 	WGPUVertexAttribute attrs[2] = {};
 	attrs[0].format         = WGPUVertexFormat_Float32x2;
 	attrs[0].offset         = 0;
@@ -308,17 +393,18 @@ static WGPURenderPipeline make_pipeline_solid( WGPUTextureFormat fmt )
 	pd.vertex.bufferCount  = 1;
 	pd.vertex.buffers      = &vbl;
 	pd.primitive.topology  = WGPUPrimitiveTopology_TriangleList;
-	pd.depthStencil        = make_depth_stencil_state();
-	pd.multisample.count   = 1;
 	pd.multisample.mask    = 0xFFFFFFFF;
+	WGPUConstantEntry ce = {};
+	apply_target( &pd, &fs, &ce, t );
 	pd.fragment            = &fs;
 	return wgpuDeviceCreateRenderPipeline( l.device_, &pd );
 }
 
-static WGPURenderPipeline make_pipeline_textured( WGPUTextureFormat fmt,
+static WGPURenderPipeline make_pipeline_textured( const struct pipe_target *t,
                                                    const char *vs_entry, const char *fs_entry,
                                                    WGPUPipelineLayout layout )
 {
+	WGPUTextureFormat fmt = t->color;
 	WGPUVertexAttribute attrs[3] = {};
 	attrs[0].format         = WGPUVertexFormat_Float32x2;
 	attrs[0].offset         = 0;
@@ -351,15 +437,16 @@ static WGPURenderPipeline make_pipeline_textured( WGPUTextureFormat fmt,
 	pd.vertex.bufferCount  = 1;
 	pd.vertex.buffers      = &vbl;
 	pd.primitive.topology  = WGPUPrimitiveTopology_TriangleList;
-	pd.depthStencil        = make_depth_stencil_state();
-	pd.multisample.count   = 1;
 	pd.multisample.mask    = 0xFFFFFFFF;
+	WGPUConstantEntry ce = {};
+	apply_target( &pd, &fs, &ce, t );
 	pd.fragment            = &fs;
 	return wgpuDeviceCreateRenderPipeline( l.device_, &pd );
 }
 
-static WGPURenderPipeline make_pipeline_multi( WGPUTextureFormat fmt )
+static WGPURenderPipeline make_pipeline_multi( const struct pipe_target *t )
 {
+	WGPUTextureFormat fmt = t->color;
 	WGPUVertexAttribute attrs[5] = {};
 	attrs[0].format = WGPUVertexFormat_Float32x2; attrs[0].offset = 0;  attrs[0].shaderLocation = 0;
 	attrs[1].format = WGPUVertexFormat_Float32x2; attrs[1].offset = 8;  attrs[1].shaderLocation = 1;
@@ -388,9 +475,9 @@ static WGPURenderPipeline make_pipeline_multi( WGPUTextureFormat fmt )
 	pd.vertex.bufferCount  = 1;
 	pd.vertex.buffers      = &vbl;
 	pd.primitive.topology  = WGPUPrimitiveTopology_TriangleList;
-	pd.depthStencil        = make_depth_stencil_state();
-	pd.multisample.count   = 1;
 	pd.multisample.mask    = 0xFFFFFFFF;
+	WGPUConstantEntry ce = {};
+	apply_target( &pd, &fs, &ce, t );
 	pd.fragment            = &fs;
 	return wgpuDeviceCreateRenderPipeline( l.device_, &pd );
 }
@@ -404,7 +491,12 @@ static void release_pipelines( void )
 	if( l.pipe_textured_ ) { wgpuRenderPipelineRelease( l.pipe_textured_ ); l.pipe_textured_ = NULL; }
 	if( l.pipe_multi_    ) { wgpuRenderPipelineRelease( l.pipe_multi_    ); l.pipe_multi_    = NULL; }
 	if( l.pipe_normal_   ) { wgpuRenderPipelineRelease( l.pipe_normal_   ); l.pipe_normal_   = NULL; }
+	if( l.pipe_solid_w_    ) { wgpuRenderPipelineRelease( l.pipe_solid_w_    ); l.pipe_solid_w_    = NULL; }
+	if( l.pipe_textured_w_ ) { wgpuRenderPipelineRelease( l.pipe_textured_w_ ); l.pipe_textured_w_ = NULL; }
+	if( l.pipe_multi_w_    ) { wgpuRenderPipelineRelease( l.pipe_multi_w_    ); l.pipe_multi_w_    = NULL; }
+	if( l.pipe_normal_w_   ) { wgpuRenderPipelineRelease( l.pipe_normal_w_   ); l.pipe_normal_w_   = NULL; }
 	g_pipelines_built = 0;
+	g_world_built_gen = (uint32_t)-1;   // world set rebuilds on next use
 }
 
 static void build_all( void )
@@ -419,6 +511,13 @@ static void build_all( void )
 		return;
 	if( !l.device_ )
 		return;
+
+	// Everything up to "Pipelines." below is depth-format independent and is
+	// built ONCE. A depth-format change only rebuilds the pipeline objects;
+	// re-running this block leaked the shader module, layouts, samplers and
+	// buffers, and reset the palette/lighting buffers to their defaults
+	// (losing refreshPSIPalette / set_light_* changes).
+	if( !g_resources_built ) {
 
 	// Shader module — one for all four pipelines.
 	WGPUShaderSourceWGSL wgsl = {};
@@ -436,27 +535,39 @@ static void build_all( void )
 	l.bgl_globals_         = make_bgl_globals();
 	l.bgl_texture_         = make_bgl_texture( false );
 	l.bgl_texture_normal_  = make_bgl_texture( true );
-
-	// Pipeline layouts. Solid uses globals only (palette for resolve_color);
-	// the other three use globals + a texture layout.
 	{
-		WGPUBindGroupLayout bgls[1] = { l.bgl_globals_ };
+		// group(1): per-image Draw uniform (mvp + clip), vertex + fragment.
+		WGPUBindGroupLayoutEntry e = {};
+		e.binding     = 0;
+		e.visibility  = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+		e.buffer.type = WGPUBufferBindingType_Uniform;
+		e.buffer.minBindingSize = WEBGPU_DRAW_UNIFORM_SIZE;
+		WGPUBindGroupLayoutDescriptor d = {};
+		d.entryCount = 1;
+		d.entries    = &e;
+		l.bgl_draw_ = wgpuDeviceCreateBindGroupLayout( l.device_, &d );
+	}
+
+	// Pipeline layouts: group(0) globals, group(1) per-image draw,
+	// group(2) textures (absent for solid).
+	{
+		WGPUBindGroupLayout bgls[2] = { l.bgl_globals_, l.bgl_draw_ };
 		WGPUPipelineLayoutDescriptor pld = {};
-		pld.bindGroupLayoutCount = 1;
+		pld.bindGroupLayoutCount = 2;
 		pld.bindGroupLayouts     = bgls;
 		g_pipeline_layout_solid  = wgpuDeviceCreatePipelineLayout( l.device_, &pld );
 	}
 	{
-		WGPUBindGroupLayout bgls[2] = { l.bgl_globals_, l.bgl_texture_ };
+		WGPUBindGroupLayout bgls[3] = { l.bgl_globals_, l.bgl_draw_, l.bgl_texture_ };
 		WGPUPipelineLayoutDescriptor pld = {};
-		pld.bindGroupLayoutCount = 2;
+		pld.bindGroupLayoutCount = 3;
 		pld.bindGroupLayouts     = bgls;
 		g_pipeline_layout_simple = wgpuDeviceCreatePipelineLayout( l.device_, &pld );
 	}
 	{
-		WGPUBindGroupLayout bgls[2] = { l.bgl_globals_, l.bgl_texture_normal_ };
+		WGPUBindGroupLayout bgls[3] = { l.bgl_globals_, l.bgl_draw_, l.bgl_texture_normal_ };
 		WGPUPipelineLayoutDescriptor pld = {};
-		pld.bindGroupLayoutCount = 2;
+		pld.bindGroupLayoutCount = 3;
 		pld.bindGroupLayouts     = bgls;
 		g_pipeline_layout_normal = wgpuDeviceCreatePipelineLayout( l.device_, &pld );
 	}
@@ -470,9 +581,9 @@ static void build_all( void )
 	float palette[16][4] = { { 0.0f, 0.0f, 0.0f, 0.0f } };  // slot 0
 	for( int i = 0; i < 14; i++ ) {
 		CDATA c = sack::PSI::GetBaseColor( (INDEX)i );
-		float r = (float)( ( c       ) & 0xFF ) / 255.0f;
+		float r = (float)( ( c >> 16 ) & 0xFF ) / 255.0f;   // CDATA = AARRGGBB
 		float g = (float)( ( c >>  8 ) & 0xFF ) / 255.0f;
-		float b = (float)( ( c >> 16 ) & 0xFF ) / 255.0f;
+		float b = (float)( ( c       ) & 0xFF ) / 255.0f;
 		float a = (float)( ( c >> 24 ) & 0xFF ) / 255.0f;
 		if( a == 0.0f ) {
 			// PSI hasn't set this slot (or returned a transparent value).
@@ -511,26 +622,423 @@ static void build_all( void )
 	bgd.entries    = gentries;
 	l.globals_group_ = wgpuDeviceCreateBindGroup( l.device_, &bgd );
 
+	g_resources_built = 1;
+	} // !g_resources_built
+
 	// Pipelines.
 	WGPUTextureFormat fmt = l.surface_format_ ? l.surface_format_ : default_surface_format();
 	l.surface_format_     = fmt;
-	l.pipe_solid_    = make_pipeline_solid( fmt );
-	l.pipe_textured_ = make_pipeline_textured( fmt, "vs_textured", "fs_textured", g_pipeline_layout_simple );
-	l.pipe_multi_    = make_pipeline_multi( fmt );
-	l.pipe_normal_   = make_pipeline_textured( fmt, "vs_normal",   "fs_normal",   g_pipeline_layout_normal );
+	struct pipe_target hud = { fmt, l.surface_depth_format_, 1, 0, 0 };
+	l.pipe_solid_    = make_pipeline_solid( &hud );
+	l.pipe_textured_ = make_pipeline_textured( &hud, "vs_textured", "fs_textured", g_pipeline_layout_simple );
+	l.pipe_multi_    = make_pipeline_multi( &hud );
+	l.pipe_normal_   = make_pipeline_textured( &hud, "vs_normal",   "fs_normal",   g_pipeline_layout_normal );
+	// World variants are built on demand for the world target -- see
+	// ensure_world_pipelines().
 
 	g_pipelines_depth_format = l.surface_depth_format_;
 	g_pipelines_built = 1;
+}
+
+// The attachment state world panels draw into: the pass the binding reported
+// (webgpu_image_dispatch_world_pass) or, before any, the canvas pass.
+void webgpu_image_world_target( WGPUTextureFormat *color, WGPUTextureFormat *depth,
+                                uint32_t *samples, int *linear )
+{
+	if( l.world_color_format_ != WGPUTextureFormat_Undefined ) {
+		*color   = l.world_color_format_;
+		*depth   = l.world_depth_format_;
+		*samples = l.world_samples_ ? l.world_samples_ : 1;
+		*linear  = (int)l.world_linear_;
+	} else {
+		*color   = l.surface_format_;
+		*depth   = l.surface_depth_format_;
+		*samples = 1;
+		*linear  = 0;
+	}
+}
+
+// World pipelines track the world target; rebuilt when its generation moves
+// (or the surface depth format does, which the fallback target follows).
+static void ensure_world_pipelines( void )
+{
+	if( g_world_built_gen == l.world_target_generation_
+	    && g_world_built_depth == l.surface_depth_format_ )
+		return;
+	if( l.pipe_solid_w_    ) { wgpuRenderPipelineRelease( l.pipe_solid_w_    ); l.pipe_solid_w_    = NULL; }
+	if( l.pipe_textured_w_ ) { wgpuRenderPipelineRelease( l.pipe_textured_w_ ); l.pipe_textured_w_ = NULL; }
+	if( l.pipe_multi_w_    ) { wgpuRenderPipelineRelease( l.pipe_multi_w_    ); l.pipe_multi_w_    = NULL; }
+	if( l.pipe_normal_w_   ) { wgpuRenderPipelineRelease( l.pipe_normal_w_   ); l.pipe_normal_w_   = NULL; }
+	g_world_built_gen   = l.world_target_generation_;
+	g_world_built_depth = l.surface_depth_format_;
+
+	struct pipe_target w = { WGPUTextureFormat_Undefined, WGPUTextureFormat_Undefined, 1, 1, 0 };
+	webgpu_image_world_target( &w.color, &w.depth, &w.samples, &w.linear );
+	// No depth = nothing to test against: leave them NULL so the getters
+	// fall back to the HUD pipelines (the panel draws over the scene).
+	if( w.depth == WGPUTextureFormat_Undefined || w.color == WGPUTextureFormat_Undefined )
+		return;
+	lprintf( "imglib-webgpu: world pipelines for color %d depth %d x%u%s",
+	         (int)w.color, (int)w.depth, w.samples, w.linear ? " (linear out)" : "" );
+	l.pipe_solid_w_    = make_pipeline_solid( &w );
+	l.pipe_textured_w_ = make_pipeline_textured( &w, "vs_textured", "fs_textured", g_pipeline_layout_simple );
+	l.pipe_multi_w_    = make_pipeline_multi( &w );
+	l.pipe_normal_w_   = make_pipeline_textured( &w, "vs_normal",   "fs_normal",   g_pipeline_layout_normal );
 }
 
 // ----------------------------------------------------------------------
 // Pipeline getters — override the stubs in driver.cc.
 // ----------------------------------------------------------------------
 
-WGPURenderPipeline webgpu_image_get_pipe_solid   ( void ) { build_all(); return l.pipe_solid_; }
-WGPURenderPipeline webgpu_image_get_pipe_textured( void ) { build_all(); return l.pipe_textured_; }
-WGPURenderPipeline webgpu_image_get_pipe_multi   ( void ) { build_all(); return l.pipe_multi_; }
-WGPURenderPipeline webgpu_image_get_pipe_normal  ( void ) { build_all(); return l.pipe_normal_; }
+#define PIPE_GETTER( name ) \
+	WGPURenderPipeline webgpu_image_get_pipe_##name( int world ) { \
+		build_all(); \
+		if( world ) ensure_world_pipelines(); \
+		return ( world && l.pipe_##name##_w_ ) ? l.pipe_##name##_w_ : l.pipe_##name##_; }
+PIPE_GETTER( solid )
+PIPE_GETTER( textured )
+PIPE_GETTER( multi )
+PIPE_GETTER( normal )
+#undef PIPE_GETTER
+
+// ----------------------------------------------------------------------
+// Custom-shader ops. See local.h for the contract.
+// ----------------------------------------------------------------------
+
+// Prepended to the user's code: the same group(0)/group(1) declarations and
+// helpers the built-in shaders use, a vertex stage, and the fragment entry
+// that wraps the user's shade().
+static const char *const kCustomPrelude = R"WGSL(
+struct Palette { colors : array<vec4<f32>, 16>, };
+@group(0) @binding(0) var<uniform> palette : Palette;
+fn resolve_color(packed : u32) -> vec4<f32> {
+    let a : u32 = (packed >> 24u) & 0xFFu;
+    if (a == 0u) { return palette.colors[packed & 0x0Fu]; }
+    return vec4<f32>(f32((packed >> 16u) & 0xFFu) / 255.0, f32((packed >> 8u) & 0xFFu) / 255.0,
+                     f32(packed & 0xFFu) / 255.0, f32(a) / 255.0);
+}
+struct Draw { mvp : mat4x4<f32>, clip : vec4<f32>, };
+@group(1) @binding(0) var<uniform> draw : Draw;
+override LINEAR_OUT : bool = false;
+fn out_rgb(c : vec3<f32>) -> vec3<f32> {
+    if (!LINEAR_OUT) { return c; }
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+struct CustomIn {
+    @builtin(position) clip_pos : vec4<f32>,
+    @location(0) uv : vec2<f32>,
+    @location(7) local : vec2<f32>,
+};
+@vertex fn vs_custom(@location(0) pos : vec2<f32>, @location(1) uv : vec2<f32>) -> CustomIn {
+    var o : CustomIn;
+    o.clip_pos = draw.mvp * vec4<f32>(pos, 0.0, 1.0);
+    o.uv       = uv;
+    o.local    = pos;
+    return o;
+}
+// shade() is the user's (WGSL declarations are order-independent).
+@fragment fn fs_custom(in : CustomIn) -> @location(0) vec4<f32> {
+    if (in.local.x < draw.clip.x || in.local.y < draw.clip.y ||
+        in.local.x >= draw.clip.z || in.local.y >= draw.clip.w) { discard; }
+    let c = shade(in);
+    return vec4<f32>(out_rgb(c.rgb) * c.a, c.a);
+}
+)WGSL";
+
+struct webgpu_custom_shader {
+	uint32_t            refs;
+	WGPUShaderModule    module;
+	WGPUBindGroupLayout bgl;
+	WGPUPipelineLayout  layout;
+	WGPUBuffer          uniform;   // NULL if uniform_size == 0
+	WGPUBuffer          storage;   // NULL if storage_size == 0
+	uint32_t            uniform_size, storage_size;
+	struct webgpu_cell_sheet *sheet;   // referenced; NULL if none
+	WGPUBindGroup       bg;
+	WGPURenderPipeline  pipe_hud;
+	WGPUTextureFormat   hud_color, hud_depth;
+	WGPURenderPipeline  pipe_world;
+	uint32_t            world_gen;
+	WGPUTextureFormat   world_depth;
+};
+
+static WGPURenderPipeline make_pipeline_custom( struct webgpu_custom_shader *s,
+                                                const struct pipe_target *t )
+{
+	// The textured vertex layout (stride 20); the shader reads pos + uv only.
+	WGPUVertexAttribute attrs[2] = {};
+	attrs[0].format = WGPUVertexFormat_Float32x2; attrs[0].offset = 0; attrs[0].shaderLocation = 0;
+	attrs[1].format = WGPUVertexFormat_Float32x2; attrs[1].offset = 8; attrs[1].shaderLocation = 1;
+	WGPUVertexBufferLayout vbl = {};
+	vbl.arrayStride    = 20;
+	vbl.stepMode       = WGPUVertexStepMode_Vertex;
+	vbl.attributeCount = 2;
+	vbl.attributes     = attrs;
+
+	WGPUBlendState blend = {};
+	WGPUColorTargetState ct = color_target( t->color, &blend );
+	WGPUFragmentState fs = {};
+	fs.module      = s->module;
+	fs.entryPoint  = WGPUStringView{ "fs_custom", WGPU_STRLEN };
+	fs.targetCount = 1;
+	fs.targets     = &ct;
+
+	WGPURenderPipelineDescriptor pd = {};
+	pd.layout             = s->layout;
+	pd.vertex.module      = s->module;
+	pd.vertex.entryPoint  = WGPUStringView{ "vs_custom", WGPU_STRLEN };
+	pd.vertex.bufferCount = 1;
+	pd.vertex.buffers     = &vbl;
+	pd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+	pd.multisample.mask   = 0xFFFFFFFF;
+	WGPUConstantEntry ce = {};
+	apply_target( &pd, &fs, &ce, t );
+	pd.fragment           = &fs;
+	return wgpuDeviceCreateRenderPipeline( l.device_, &pd );
+}
+
+// Compilation messages for a just-created module, gathered synchronously.
+// Native Dawn compiles at creation, so the future is already complete and a
+// zero-timeout WaitAny delivers it. Errors (not warnings) go into `err` with
+// line numbers relative to the user's code. Returns 1 if there were errors.
+struct compile_result { char *err; size_t errlen; uint32_t first_user_line; int errors; int done; };
+
+static void on_compile_info( WGPUCompilationInfoRequestStatus status,
+                             struct WGPUCompilationInfo const *info,
+                             void *u1, void * )
+{
+	struct compile_result *r = (struct compile_result *)u1;
+	r->done = 1;
+	if( status != WGPUCompilationInfoRequestStatus_Success || !info ) return;
+	size_t used = 0;
+	for( size_t i = 0; i < info->messageCount; i++ ) {
+		const WGPUCompilationMessage *m = &info->messages[i];
+		if( m->type != WGPUCompilationMessageType_Error ) continue;
+		r->errors++;
+		if( used + 1 >= r->errlen ) continue;
+		long line = (long)m->lineNum - (long)r->first_user_line + 1;
+		const char *where = line >= 1 ? "" : " (in driver prelude)";
+		int n = snprintf( r->err + used, r->errlen - used, "%s%ld:%u: %.*s%s",
+		                  used ? "\n" : "", line >= 1 ? line : (long)m->lineNum,
+		                  (unsigned)m->linePos,
+		                  (int)( m->message.length == WGPU_STRLEN ? strlen( m->message.data )
+		                                                          : m->message.length ),
+		                  m->message.data ? m->message.data : "", where );
+		if( n > 0 ) used += ( (size_t)n < r->errlen - used ) ? (size_t)n : r->errlen - used - 1;
+	}
+}
+
+static int check_compile( WGPUShaderModule module, uint32_t first_user_line,
+                          char *err, size_t errlen )
+{
+	struct compile_result r = { err, errlen, first_user_line, 0, 0 };
+	if( err && errlen ) err[0] = 0;
+	WGPUCompilationInfoCallbackInfo ci = {};
+	ci.mode      = WGPUCallbackMode_WaitAnyOnly;
+	ci.callback  = on_compile_info;
+	ci.userdata1 = &r;
+	WGPUFuture f = wgpuShaderModuleGetCompilationInfo( module, ci );
+	WGPUAdapter  adapter  = wgpuDeviceGetAdapter( l.device_ );
+	WGPUInstance instance = adapter ? wgpuAdapterGetInstance( adapter ) : NULL;
+	if( instance ) {
+		WGPUFutureWaitInfo w = {};
+		w.future = f;
+		wgpuInstanceWaitAny( instance, 1, &w, 0 );
+		wgpuInstanceRelease( instance );
+	}
+	if( adapter ) wgpuAdapterRelease( adapter );
+	if( !r.done )
+		lprintf( "imglib-webgpu: shader compilation info not ready; not checked" );
+	return r.errors ? 1 : 0;
+}
+
+struct webgpu_custom_shader *webgpu_custom_shader_create( const char *wgsl,
+                                                          uint32_t uniform_size,
+                                                          uint32_t storage_size,
+                                                          struct webgpu_cell_sheet *sheet,
+                                                          char *err, size_t errlen )
+{
+	if( err && errlen ) err[0] = 0;
+	if( !wgsl || !webgpu_image_ensure_init() )
+		return NULL;
+	build_all();   // shared layouts (globals, draw)
+	if( !g_resources_built )
+		return NULL;
+
+	struct webgpu_custom_shader *s = (struct webgpu_custom_shader *)AllocateEx( sizeof( *s ) DBG_SRC );
+	MemSet( s, 0, sizeof( *s ) );
+	s->refs = 1;
+	// Uniform bindings want 16-byte multiples; storage 4.
+	s->uniform_size = ( uniform_size + 15 ) & ~15u;
+	s->storage_size = ( storage_size + 3 ) & ~3u;
+
+	{	// Module = prelude + user code.
+		size_t a = strlen( kCustomPrelude ), b = strlen( wgsl );
+		char *src = (char *)AllocateEx( a + b + 2 DBG_SRC );
+		MemCpy( src, kCustomPrelude, a );
+		src[a] = '\n';
+		MemCpy( src + a + 1, wgsl, b );
+		src[a + 1 + b] = 0;
+		WGPUShaderSourceWGSL w = {};
+		w.chain.sType = WGPUSType_ShaderSourceWGSL;
+		w.code        = WGPUStringView{ src, WGPU_STRLEN };
+		WGPUShaderModuleDescriptor smd = {};
+		smd.nextInChain = &w.chain;
+		s->module = wgpuDeviceCreateShaderModule( l.device_, &smd );
+		Release( src );
+		// The user's line 1 follows the prelude and the '\n' we added.
+		uint32_t first_user_line = 1;
+		for( const char *p = kCustomPrelude; *p; p++ ) if( *p == '\n' ) first_user_line++;
+		first_user_line++;
+		if( check_compile( s->module, first_user_line, err, errlen ) ) {
+			wgpuShaderModuleRelease( s->module );
+			Release( s );
+			return NULL;
+		}
+	}
+
+	{	// group(2): binding 0 uniform, binding 1 read-only storage -- each
+		// only if asked for.
+		WGPUBindGroupLayoutEntry le[4] = {};
+		WGPUBindGroupEntry       be[4] = {};
+		uint32_t n = 0;
+		if( s->uniform_size ) {
+			WGPUBufferDescriptor bd = {};
+			bd.size  = s->uniform_size;
+			bd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+			s->uniform = wgpuDeviceCreateBuffer( l.device_, &bd );
+			le[n].binding     = 0;
+			le[n].visibility  = WGPUShaderStage_Fragment | WGPUShaderStage_Vertex;
+			le[n].buffer.type = WGPUBufferBindingType_Uniform;
+			be[n].binding = 0; be[n].buffer = s->uniform; be[n].size = s->uniform_size;
+			n++;
+		}
+		if( s->storage_size ) {
+			WGPUBufferDescriptor bd = {};
+			bd.size  = s->storage_size;
+			bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+			s->storage = wgpuDeviceCreateBuffer( l.device_, &bd );
+			le[n].binding     = 1;
+			le[n].visibility  = WGPUShaderStage_Fragment;
+			le[n].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+			be[n].binding = 1; be[n].buffer = s->storage; be[n].size = s->storage_size;
+			n++;
+		}
+		if( sheet && webgpu_cell_sheet_view( sheet ) ) {
+			s->sheet = sheet;
+			webgpu_cell_sheet_addref( sheet );
+			le[n].binding = 2;
+			le[n].visibility = WGPUShaderStage_Fragment;
+			le[n].texture.sampleType    = WGPUTextureSampleType_Float;
+			le[n].texture.viewDimension = WGPUTextureViewDimension_2D;
+			be[n].binding = 2; be[n].textureView = webgpu_cell_sheet_view( sheet );
+			n++;
+			le[n].binding = 3;
+			le[n].visibility = WGPUShaderStage_Fragment;
+			le[n].sampler.type = WGPUSamplerBindingType_Filtering;
+			be[n].binding = 3; be[n].sampler = l.sampler_nearest_;
+			n++;
+		}
+		WGPUBindGroupLayoutDescriptor ld = {};
+		ld.entryCount = n;
+		ld.entries    = le;
+		s->bgl = wgpuDeviceCreateBindGroupLayout( l.device_, &ld );
+		WGPUBindGroupDescriptor bgd = {};
+		bgd.layout     = s->bgl;
+		bgd.entryCount = n;
+		bgd.entries    = be;
+		s->bg = wgpuDeviceCreateBindGroup( l.device_, &bgd );
+
+		WGPUBindGroupLayout bgls[3] = { l.bgl_globals_, l.bgl_draw_, s->bgl };
+		WGPUPipelineLayoutDescriptor pld = {};
+		pld.bindGroupLayoutCount = 3;
+		pld.bindGroupLayouts     = bgls;
+		s->layout = wgpuDeviceCreatePipelineLayout( l.device_, &pld );
+	}
+	s->world_gen = (uint32_t)-1;
+	return s;
+}
+
+void webgpu_custom_shader_addref( struct webgpu_custom_shader *s )
+{
+	if( s ) LockedIncrement( &s->refs );
+}
+
+void webgpu_custom_shader_release( struct webgpu_custom_shader *s )
+{
+	if( !s || LockedDecrement( &s->refs ) ) return;
+	// Bundles already recorded keep their own references to the GPU objects.
+	if( s->pipe_hud )   wgpuRenderPipelineRelease( s->pipe_hud );
+	if( s->pipe_world ) wgpuRenderPipelineRelease( s->pipe_world );
+	if( s->bg )         wgpuBindGroupRelease( s->bg );
+	if( s->layout )     wgpuPipelineLayoutRelease( s->layout );
+	if( s->bgl )        wgpuBindGroupLayoutRelease( s->bgl );
+	if( s->uniform )    wgpuBufferRelease( s->uniform );
+	if( s->storage )    wgpuBufferRelease( s->storage );
+	if( s->module )     wgpuShaderModuleRelease( s->module );
+	if( s->sheet )      webgpu_cell_sheet_release( s->sheet );
+	Release( s );
+}
+
+static void custom_write( WGPUBuffer buf, uint32_t size, uint32_t offset,
+                          const void *data, size_t len )
+{
+	if( !buf || !data || offset >= size ) return;
+	if( len > size - offset ) len = size - offset;
+	len &= ~(size_t)3;   // writeBuffer wants 4-byte multiples
+	if( len ) wgpuQueueWriteBuffer( l.queue_, buf, offset & ~3u, data, len );
+}
+
+void webgpu_custom_shader_write_uniform( struct webgpu_custom_shader *s, uint32_t offset,
+                                         const void *data, size_t len )
+{
+	if( s ) custom_write( s->uniform, s->uniform_size, offset, data, len );
+}
+
+void webgpu_custom_shader_write_storage( struct webgpu_custom_shader *s, uint32_t offset,
+                                         const void *data, size_t len )
+{
+	if( s ) custom_write( s->storage, s->storage_size, offset, data, len );
+}
+
+// Per-target pipelines, rebuilt when the target moves -- the same triggers as
+// the built-in sets (HUD: surface format/depth; world: world target gen).
+WGPURenderPipeline webgpu_custom_shader_pipeline( struct webgpu_custom_shader *s, int world )
+{
+	if( !s ) return NULL;
+	build_all();
+	if( world ) {
+		ensure_world_pipelines();
+		struct pipe_target w = { WGPUTextureFormat_Undefined, WGPUTextureFormat_Undefined, 1, 1, 0 };
+		webgpu_image_world_target( &w.color, &w.depth, &w.samples, &w.linear );
+		// No depth to test against: the HUD pipeline, as the built-ins do.
+		if( w.depth != WGPUTextureFormat_Undefined && w.color != WGPUTextureFormat_Undefined ) {
+			if( !s->pipe_world || s->world_gen != l.world_target_generation_
+			    || s->world_depth != l.surface_depth_format_ ) {
+				if( s->pipe_world ) wgpuRenderPipelineRelease( s->pipe_world );
+				s->pipe_world  = make_pipeline_custom( s, &w );
+				s->world_gen   = l.world_target_generation_;
+				s->world_depth = l.surface_depth_format_;
+			}
+			return s->pipe_world;
+		}
+	}
+	if( !s->pipe_hud || s->hud_color != l.surface_format_ || s->hud_depth != l.surface_depth_format_ ) {
+		if( s->pipe_hud ) wgpuRenderPipelineRelease( s->pipe_hud );
+		struct pipe_target hud = { l.surface_format_, l.surface_depth_format_, 1, 0, 0 };
+		s->pipe_hud  = make_pipeline_custom( s, &hud );
+		s->hud_color = l.surface_format_;
+		s->hud_depth = l.surface_depth_format_;
+	}
+	return s->pipe_hud;
+}
+
+WGPUBindGroup webgpu_custom_shader_bind_group( struct webgpu_custom_shader *s )
+{
+	return s ? s->bg : NULL;
+}
 
 // ----------------------------------------------------------------------
 // Setters.
@@ -592,9 +1100,9 @@ void webgpu_image_refresh_psi_palette( void )
 	float slots[14][4];
 	for( int i = 0; i < 14; i++ ) {
 		CDATA c = sack::PSI::GetBaseColor( (INDEX)i );
-		float r = (float)( ( c       ) & 0xFF ) / 255.0f;
+		float r = (float)( ( c >> 16 ) & 0xFF ) / 255.0f;   // CDATA = AARRGGBB
 		float g = (float)( ( c >>  8 ) & 0xFF ) / 255.0f;
-		float b = (float)( ( c >> 16 ) & 0xFF ) / 255.0f;
+		float b = (float)( ( c       ) & 0xFF ) / 255.0f;
 		float a = (float)( ( c >> 24 ) & 0xFF ) / 255.0f;
 		if( a == 0.0f ) { r = g = b = a = 1.0f; }   // unset → opaque white fallback
 		slots[i][0] = r; slots[i][1] = g; slots[i][2] = b; slots[i][3] = a;
@@ -668,35 +1176,50 @@ WGPUTexture webgpu_image_ensure_src_texture( Image src )
 			if( pi->diffuse_bg_ ) { wgpuBindGroupRelease( pi->diffuse_bg_ ); pi->diffuse_bg_ = NULL; }
 			if( pi->normal_bg_  ) { wgpuBindGroupRelease( pi->normal_bg_  ); pi->normal_bg_  = NULL; }
 			pi->src_upload_generation_ = 0;
+			// Bundles already recorded hold the old bind group (the old,
+			// smaller texture). UVs are in texels, so they stay right; the
+			// bundles just need re-recording against the new view.
+			l.font_atlas_generation_++;
 		}
 	}
 
+	if( !pi->src_order_ ) {
+		// Not loaded through our loader wrappers (JS ImageObject loads via the
+		// plain image interface; CPU-built images, the font atlas): take the
+		// decoders' current mode, which JS loads leave switched on.
+		PIMAGE_INTERFACE cpu = webgpu_image_get_cpu();
+		pi->src_order_ = ( cpu && cpu->bGLColorMode && cpu->bGLColorMode[0] ) ? 1 : 2;
+	}
+	WGPUTextureFormat want_fmt = ( pi->src_order_ == 1 ) ? WGPUTextureFormat_RGBA8Unorm
+	                                                     : WGPUTextureFormat_BGRA8Unorm;
+	if( pi->src_texture_ && pi->src_format_ != want_fmt ) {
+		if( pi->src_view_ )   { wgpuTextureViewRelease( pi->src_view_ ); pi->src_view_ = NULL; }
+		wgpuTextureRelease( pi->src_texture_ ); pi->src_texture_ = NULL;
+		if( pi->diffuse_bg_ ) { wgpuBindGroupRelease( pi->diffuse_bg_ ); pi->diffuse_bg_ = NULL; }
+		if( pi->normal_bg_  ) { wgpuBindGroupRelease( pi->normal_bg_  ); pi->normal_bg_  = NULL; }
+		pi->src_upload_generation_ = 0;
+	}
+
 	if( !pi->src_texture_ ) {
+		pi->src_format_ = want_fmt;
 		WGPUTextureDescriptor td = {};
 		td.usage         = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
 		td.dimension     = WGPUTextureDimension_2D;
 		td.size.width    = want_w;
 		td.size.height   = want_h;
 		td.size.depthOrArrayLayers = 1;
-		// RGBA, NOT the swapchain format.
-		//
-		// This describes the bytes we upload, which come straight out of a
-		// decoded Image -- and the decoders now always produce RGB, because
-		// sack_image_module sets bGLColorMode to GL mode before every load.
-		//
-		// It used to take the swapchain's format, which worked only because two
-		// independent platform splits happened to agree: decode produced BGR on
-		// Windows and the swapchain was BGRA there, RGB and RGBA elsewhere. Tie
-		// the upload format to the decode order instead -- a sampled texture's
-		// format has no reason to match the render target's, and the swapchain
-		// stays BGRA8Unorm on Windows for presentation either way.
-		td.format        = WGPUTextureFormat_RGBA8Unorm;
+		// The format describes the bytes we upload, so it follows the
+		// image's own byte order (src_order_), NOT the swapchain format.
+		// sack_image_module turns bGLColorMode on before JS loads (RGBA), but
+		// PSI's own loads and CPU-drawn images can be native BGRA; sampling
+		// through the matching format makes both read as RGB in the shader.
+		td.format        = want_fmt;
 		td.mipLevelCount = 1;
 		td.sampleCount   = 1;
 		pi->src_texture_ = wgpuDeviceCreateTexture( l.device_, &td );
 
 		WGPUTextureViewDescriptor vd = {};
-		vd.format          = WGPUTextureFormat_RGBA8Unorm;
+		vd.format          = want_fmt;
 		vd.dimension       = WGPUTextureViewDimension_2D;
 		vd.mipLevelCount   = 1;
 		vd.arrayLayerCount = 1;
@@ -715,8 +1238,20 @@ WGPUTexture webgpu_image_ensure_src_texture( Image src )
 		layout.bytesPerRow  = root->pwidth * 4;
 		layout.rowsPerImage = want_h;
 		WGPUExtent3D ext = { want_w, want_h, 1 };
-		wgpuQueueWriteTexture( l.queue_, &dst, root->image,
-		                       (size_t)root->pwidth * 4 * want_h, &layout, &ext );
+		size_t bytes = (size_t)root->pwidth * 4 * want_h;
+		if( root->flags & IF_FLAG_INVERTED ) {
+			// Bottom-up pixmap: upload it flipped, so the GPU copy is always
+			// top-down and blot UVs (texels) never depend on the height --
+			// a font atlas that grows taller must not move recorded glyphs.
+			size_t row = (size_t)root->pwidth * 4;
+			uint8_t *tmp = (uint8_t *)AllocateEx( bytes DBG_SRC );
+			const uint8_t *s = (const uint8_t *)root->image;
+			for( uint32_t r = 0; r < want_h; r++ )
+				MemCpy( tmp + r * row, s + ( want_h - 1 - r ) * row, row );
+			wgpuQueueWriteTexture( l.queue_, &dst, tmp, bytes, &layout, &ext );
+			Release( tmp );
+		} else
+			wgpuQueueWriteTexture( l.queue_, &dst, root->image, bytes, &layout, &ext );
 		root->flags &= ~IF_FLAG_UPDATED;
 		pi->src_upload_generation_++;
 	}

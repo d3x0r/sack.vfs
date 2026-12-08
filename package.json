@@ -36,6 +36,9 @@
     "./import": {
       "default": "./import.mjs"
     },
+    "./cell-console": {
+      "import": "./apps/cell-console/cell-console.mjs"
+    },
     "./object-storage": {
       "default": "./apps/object-storage/object-storage.mjs"
     },

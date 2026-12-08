@@ -19,6 +19,7 @@ IMAGE_NAMESPACE
 // Forward decls — bodies in render_ops.cc.
 extern PRENDERER CPROC wgpu_OpenDisplaySizedAt     ( uint32_t attr, uint32_t w, uint32_t h, int32_t x, int32_t y );
 extern PRENDERER CPROC wgpu_OpenDisplayAboveSizedAt( uint32_t attr, uint32_t w, uint32_t h, int32_t x, int32_t y, PRENDERER above );
+extern PRENDERER CPROC wgpu_OpenDisplayAboveUnderSizedAt( uint32_t attr, uint32_t w, uint32_t h, int32_t x, int32_t y, PRENDERER above, PRENDERER under );
 extern void      CPROC wgpu_CloseDisplay           ( PRENDERER );
 extern void      CPROC wgpu_UpdateDisplayPortionEx ( PRENDERER, int32_t x, int32_t y, uint32_t w, uint32_t h DBG_PASS );
 extern void      CPROC wgpu_UpdateDisplayEx        ( PRENDERER DBG_PASS );
@@ -40,7 +41,7 @@ extern void      CPROC wgpu_RestoreDisplay         ( PRENDERER );
 extern void      CPROC wgpu_GetMousePosition       ( int32_t *x, int32_t *y );
 extern void      CPROC wgpu_GetDisplaySize         ( uint32_t *w, uint32_t *h );
 extern void      CPROC wgpu_MarkDisplayUpdated     ( PRENDERER );
-
+extern void      CPROC wgpu_Redraw                 ( PRENDERER );
 // Most other RENDER_INTERFACE slots are NULL — they cover things like OS
 // window styles, drag-and-drop, sprite methods, touch / pen / focus
 // management, calibration etc. PSI frame open + control draw + mouse
@@ -62,6 +63,7 @@ static void install_overrides( void )
 
 	WebgpuRenderInterface._OpenDisplaySizedAt      = wgpu_OpenDisplaySizedAt;
 	WebgpuRenderInterface._OpenDisplayAboveSizedAt = wgpu_OpenDisplayAboveSizedAt;
+	WebgpuRenderInterface._OpenDisplayAboveUnderSizedAt = wgpu_OpenDisplayAboveUnderSizedAt;
 	WebgpuRenderInterface._CloseDisplay            = wgpu_CloseDisplay;
 	WebgpuRenderInterface._UpdateDisplayPortionEx  = wgpu_UpdateDisplayPortionEx;
 	WebgpuRenderInterface._UpdateDisplayEx         = wgpu_UpdateDisplayEx;
@@ -83,6 +85,7 @@ static void install_overrides( void )
 	WebgpuRenderInterface._GetMousePosition        = wgpu_GetMousePosition;
 	WebgpuRenderInterface._GetDisplaySize          = wgpu_GetDisplaySize;
 	WebgpuRenderInterface._MarkDisplayUpdated      = wgpu_MarkDisplayUpdated;
+	WebgpuRenderInterface._Redraw                  = wgpu_Redraw;
 
 	install_done = 1;
 }

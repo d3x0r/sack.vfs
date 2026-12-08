@@ -26,18 +26,15 @@ static inline LOGICAL is_gpu_target( Image img )
 	do { PIMAGE_INTERFACE cpu = webgpu_image_get_cpu(); \
 	     if( cpu && cpu->_##name ) cpu->_##name args; } while( 0 )
 
-// Convert sack pixel coords on `dest` into NDC (clip space). Y-flip because
-// WebGPU NDC is Y-up while sack pixels are Y-down. dest->real_width/height
-// give the subimage's own dimensions — the frame walker sets the viewport
-// to position the subimage on the surface at execute time.
+// Vertices are recorded in `dest`-local PIXELS. The per-image draw uniform
+// (mvp + clip rect, written by the frame walker) maps them to clip space at
+// replay, so moving/resizing/posing a window never re-records its bundle.
+// (Name kept from when this converted to NDC.)
 static inline void px_to_ndc( Image dest, float x, float y, float *nx, float *ny )
 {
-	float W = (float)dest->real_width;
-	float H = (float)dest->real_height;
-	if( W <= 0 ) W = 1;
-	if( H <= 0 ) H = 1;
-	*nx = (x / W) * 2.0f - 1.0f;
-	*ny = 1.0f - (y / H) * 2.0f;
+	(void)dest;
+	*nx = x;
+	*ny = y;
 }
 
 // First call after a bundle record clears the op-list so the next round of
@@ -78,11 +75,29 @@ void CPROC wgpu_BlatColor( Image dest, int32_t x, int32_t y, uint32_t w, uint32_
 	}
 	struct webgpu_per_image *pi = webgpu_per_image_get( dest );
 	if( !pi ) return;
+	webgpu_pi_lock lock( pi );
 	struct webgpu_op_list *ops = get_fresh_ops( pi );
 	float x0, y0, x1, y1;
 	px_to_ndc( dest, (float)x,         (float)y,         &x0, &y0 );
 	px_to_ndc( dest, (float)(x + (int32_t)w), (float)(y + (int32_t)h), &x1, &y1 );
 	webgpu_op_list_solid_quad( ops, x0, y0, x1, y1, (uint32_t)color );
+	pi->dirty_ = 1;
+}
+
+void webgpu_image_draw_custom( Image dest, int32_t x, int32_t y, uint32_t w, uint32_t h,
+                               struct webgpu_custom_shader *shader )
+{
+	if( !shader || !is_gpu_target( dest ) ) return;   // no CPU fallback
+	struct webgpu_per_image *pi = webgpu_per_image_get( dest );
+	if( !pi ) return;
+	webgpu_pi_lock lock( pi );
+	struct webgpu_op_list *ops = get_fresh_ops( pi );
+	float v[4][2];
+	px_to_ndc( dest, (float)x,                (float)y,                &v[0][0], &v[0][1] );
+	px_to_ndc( dest, (float)(x + (int32_t)w), (float)y,                &v[1][0], &v[1][1] );
+	px_to_ndc( dest, (float)x,                (float)(y + (int32_t)h), &v[2][0], &v[2][1] );
+	px_to_ndc( dest, (float)(x + (int32_t)w), (float)(y + (int32_t)h), &v[3][0], &v[3][1] );
+	webgpu_op_list_custom_quad( ops, v, shader );
 	pi->dirty_ = 1;
 }
 
@@ -125,8 +140,17 @@ static void blot_record( Image dest, Image src,
 {
 	struct webgpu_per_image *pi = webgpu_per_image_get( dest );
 	if( !pi ) return;
-	if( !webgpu_image_ensure_src_texture( src ) )
-		return;
+	// No GPU calls here: blots arrive on any thread (PSI dialogs run their
+	// own loops -- the font picker crashed in wgpuQueueWriteTexture while
+	// the render thread was using the device). The source texture is created
+	// and uploaded at record time, on the render thread, by get_diffuse_bg.
+	{
+		Image root = src;
+		while( root && root->pParent ) root = root->pParent;
+		if( !root || !root->image || !root->real_width || !root->real_height )
+			return;
+	}
+	webgpu_pi_lock lock( pi );
 	struct webgpu_op_list *ops = get_fresh_ops( pi );
 
 	// Dest quad in NDC — uses the *dest* dimensions (wd, hd).
@@ -136,10 +160,13 @@ static void blot_record( Image dest, Image src,
 	px_to_ndc( dest, (float)xd,                 (float)(yd + (int32_t)hd), &verts[2][0], &verts[2][1] );
 	px_to_ndc( dest, (float)(xd + (int32_t)wd), (float)(yd + (int32_t)hd), &verts[3][0], &verts[3][1] );
 
-	// Source UVs. If src is a subimage (e.g. a font cell on an atlas),
-	// the GPU texture covers the entire parent atlas, so we have to
-	// translate the cell-local (xs, ys) into atlas-relative coords and
-	// normalize against the atlas's dimensions — not the subimage's.
+	// Source UVs, in TEXELS of the root image. If src is a subimage (e.g. a
+	// font cell on an atlas), the GPU texture covers the entire parent atlas,
+	// so translate the cell-local (xs, ys) into atlas-relative coords. The
+	// fragment shader divides by textureDimensions(): normalizing here baked
+	// the atlas size into retained op lists, and a font atlas that grew
+	// (a new glyph drawn anywhere) left every recorded string sampling the
+	// wrong place.
 	Image src_root = src;
 	int32_t atlas_xs = xs;
 	int32_t atlas_ys = ys;
@@ -152,25 +179,17 @@ static void blot_record( Image dest, Image src,
 		}
 		src_root = walk;
 	}
-	float SW = (float)src_root->real_width;  if( SW <= 0 ) SW = 1;
-	float SH = (float)src_root->real_height; if( SH <= 0 ) SH = 1;
 	float uvs[4][2] = {
-		{  atlas_xs                  / SW,  atlas_ys                  / SH },
-		{ (atlas_xs + (int32_t)ws)   / SW,  atlas_ys                  / SH },
-		{  atlas_xs                  / SW, (atlas_ys + (int32_t)hs)   / SH },
-		{ (atlas_xs + (int32_t)ws)   / SW, (atlas_ys + (int32_t)hs)   / SH },
+		{ (float) atlas_xs,               (float) atlas_ys },
+		{ (float)(atlas_xs + (int32_t)ws), (float) atlas_ys },
+		{ (float) atlas_xs,               (float)(atlas_ys + (int32_t)hs) },
+		{ (float)(atlas_xs + (int32_t)ws), (float)(atlas_ys + (int32_t)hs) },
 	};
 
-	// IF_FLAG_INVERTED means the CPU storage is bottom-up — row 0 in
-	// memory = visual bottom. The GPU texture got those bytes as-is, so
-	// to display right-side-up we sample with V flipped. The flag is
-	// a property of the root pixmap, so check it there.
-	if( src_root->flags & IF_FLAG_INVERTED ) {
-		uvs[0][1] = 1.0f - uvs[0][1];
-		uvs[1][1] = 1.0f - uvs[1][1];
-		uvs[2][1] = 1.0f - uvs[2][1];
-		uvs[3][1] = 1.0f - uvs[3][1];
-	}
+	// No V flip for IF_FLAG_INVERTED (bottom-up) sources: ensure_src_texture
+	// uploads those rows reversed, so the GPU copy is always top-down and
+	// (xs, ys) -- visual, top-down -- index it directly.
+	(void)src_root;
 
 	uint32_t tint = 0xFFFFFFFFu;
 	// Normal map / per-image override is keyed at the root level too —
@@ -342,20 +361,51 @@ LOGICAL CPROC wgpu_IsImageTargetFinal( Image img )
 // in font_ops.cc once that lands.
 // ----------------------------------------------------------------------
 
+// The CPU font code (font.c, PutCharacterFontX) sends each glyph blit to
+// img->reverse_interface->_BlotImageSizedEx( img->reverse_interface_instance,
+// ... ). The surface root gets both (sack_render_module: interface = us,
+// instance = the root itself -- we draw on the same Image). But
+// MakeSubImageEx (image_common.c) copies only reverse_interface to a
+// sub-image, leaving the instance NULL: every glyph on a PSI control was
+// blitted onto NULL and dropped. Our reverse interface always targets the
+// image itself, so fill the instance in before the font code reads it.
+//
+// Some GPU-target images have no reverse_interface at all (PSI control
+// surfaces: FINAL_RENDER is set on them, the pointer isn't carried along).
+// font.c then takes its non-reverse branch and calls the CPU library's own
+// BlotImageSizedEx -- internal to it, never through us -- so the glyphs land
+// in CPU memory nobody shows. Any GPU target gets us installed.
+static void fix_reverse_instance( Image img )
+{
+	if( !img || !is_gpu_target( img ) )
+		return;
+	if( !img->reverse_interface ) {
+		PIMAGE_INTERFACE self = webgpu_image_get_interface_for_reverse();
+		if( !self ) return;
+		img->reverse_interface = reinterpret_cast<decltype( img->reverse_interface )>( self );
+		img->reverse_interface_instance = img;
+	}
+	else if( !img->reverse_interface_instance )
+		img->reverse_interface_instance = img;
+}
+
 void CPROC wgpu_PutCharacterFont( Image img, int32_t x, int32_t y, int32_t h,
                                    CDATA color, CDATA bg, TEXTCHAR ch, SFTFont font ) {
+	fix_reverse_instance( img );
 	CPU_DELEGATE_VOID( PutCharacterFont, ( img, x, y, h, color, bg, ch, font ) );
 }
 
 void CPROC wgpu_PutStringFontEx( Image img, int32_t x, int32_t y, int32_t h,
                                   CDATA color, CDATA bg, CTEXTSTR pc, size_t nLen, SFTFont font ) {
-	CPU_DELEGATE_VOID( PutStringFontEx, ( img, x, y, h, color, bg, pc, nLen, font ) );
+	fix_reverse_instance( img );
+	CPU_DELEGATE_VOID( PutStringFontEx,( img, x, y, h, color, bg, pc, nLen, font ) );
 }
 
 void CPROC wgpu_PutStringFontExx( Image img, int32_t x, int32_t y, int32_t h,
                                    CDATA color, CDATA bg, CTEXTSTR pc, size_t nLen, SFTFont font,
                                    int justification, uint32_t width ) {
-	CPU_DELEGATE_VOID( PutStringFontExx, ( img, x, y, h, color, bg, pc, nLen, font, justification, width ) );
+	fix_reverse_instance( img );
+	CPU_DELEGATE_VOID( PutStringFontExx,( img, x, y, h, color, bg, pc, nLen, font, justification, width ) );
 }
 
 IMAGE_NAMESPACE_END

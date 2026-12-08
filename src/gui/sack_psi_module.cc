@@ -111,6 +111,20 @@ static void dispatchEvent( 	v8::Isolate* isolate
 {
 	Local<Function> cb;
 	Local<Value> r;
+	// A callback that throws returns an empty value. This runs from a uv async
+	// callback, so there is no JS caller to hand the exception to: print it
+	// instead of letting ToLocalChecked() abort the process.
+	TryCatch tc( isolate );
+	struct report_t {
+		Isolate *iso; Local<Context> ctx; TryCatch &tc;
+		~report_t() {
+			if( !tc.HasCaught() ) return;
+			Local<Value> st;
+			if( !tc.StackTrace( ctx ).ToLocal( &st ) || !st->IsString() ) st = tc.Exception();
+			String::Utf8Value s( iso, st );
+			lprintf( "PSI event callback threw: %s", *s ? *s : "(unprintable)" );
+		}
+	} report{ isolate, context, tc };
 	switch( evt->type ){
 	case Event_Frame_Ok:
 	{
@@ -148,16 +162,16 @@ static void dispatchEvent( 	v8::Isolate* isolate
 			// controls get wrapped sooner... 
 			// ControlObject::wrapSelf( isolate, me[0], psiLocal.newControl );
 			
-			Local<Value> retval = cb->Call( context, object, 0, NULL ).ToLocalChecked();
+			Local<Value> retval = cb->Call( context, object, 0, NULL ).FromMaybe( Local<Value>() );
 
-			evt->success = retval->ToInt32( context ).ToLocalChecked()->Value();
+			evt->success = retval.IsEmpty() ? 0 : retval->Int32Value( context ).FromMaybe( 0 );
 		}
 		else {
 			Local<Object> object = ControlObject::NewWrappedControl( isolate, evt->data.pc );
 			ControlObject *control = ControlObject::Unwrap( isolate, object );
 			if( control->registration ) {
 				Local<Function> cb = Local<Function>::New( isolate, control->registration->cbInitEvent );
-				Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).ToLocalChecked();
+				Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).FromMaybe( Local<Value>() );
 			}
 			AddLink( &psiLocal.controls, control );
 			evt->control = control;
@@ -176,9 +190,9 @@ static void dispatchEvent( 	v8::Isolate* isolate
 			{
 				Local<Value> argv[1] = { evt->control->image->_this.Get( isolate ) };
 				cb = Local<Function>::New( isolate, evt->control->registration->cbDrawEvent );
-				r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).ToLocalChecked();
+				r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).FromMaybe( Local<Value>() );
 				if( !r.IsEmpty() )
-					evt->success = (int)r->IntegerValue( context ).ToChecked();
+					evt->success = (int)r->IntegerValue( context ).FromMaybe( 0 );
 				else
 					evt->success = 1;
 			}	
@@ -192,9 +206,9 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		{
 			Local<Value> argv[1] = { jsEvent };
 			cb = Local<Function>::New( isolate, evt->control->registration->cbKeyEvent );
-			r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).ToLocalChecked();
+			r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).FromMaybe( Local<Value>() );
 			if( !r.IsEmpty() )
-				evt->success = (int)r->IntegerValue( context ).ToChecked();
+				evt->success = (int)r->IntegerValue( context ).FromMaybe( 0 );
 			else
 				evt->success = 1;
 		}
@@ -209,9 +223,9 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		{
 			Local<Value> argv[1] = { jsEvent };
 			cb = Local<Function>::New( isolate, evt->control->registration->cbMouseEvent );
-			r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).ToLocalChecked();
+			r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).FromMaybe( Local<Value>() );
 			if( !r.IsEmpty() )
-				evt->success = (int)r->IntegerValue( context ).ToChecked();
+				evt->success = (int)r->IntegerValue( context ).FromMaybe( 0 );
 			else
 				evt->success = 1;
 		}
@@ -219,13 +233,13 @@ static void dispatchEvent( 	v8::Isolate* isolate
 	}
 	case Event_Control_ButtonClick:
 		cb = Local<Function>::New( isolate, evt->control->customEvents[0] );
-		r = cb->Call( context, evt->control->state.Get( isolate ), 0, NULL ).ToLocalChecked();
+		r = cb->Call( context, evt->control->state.Get( isolate ), 0, NULL ).FromMaybe( Local<Value>() );
 
 		break;
 	case Event_Control_ConsoleInput: {
 		cb = Local<Function>::New( isolate, evt->control->customEvents[0] );
 		Local<Value> argv[1] = { localStringExternal( isolate, GetText( evt->data.console.text ) ) };
-		r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).ToLocalChecked();
+		r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).FromMaybe( Local<Value>() );
 		break;
 	}
 	case Event_Control_ConsoleResize: {
@@ -234,7 +248,7 @@ static void dispatchEvent( 	v8::Isolate* isolate
 			Local<Value> argv[ 4 ] = {
 			     Number::New( isolate, evt->data.consoleSize.width ), Number::New( isolate, evt->data.consoleSize.height ),
 			     Number::New( isolate, evt->data.consoleSize.cols ), Number::New( isolate, evt->data.consoleSize.rows ) };
-			r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).ToLocalChecked();
+			r = cb->Call( context, evt->control->state.Get( isolate ), 1, argv ).FromMaybe( Local<Value>() );
 		}
 		break;
 	}
@@ -243,7 +257,7 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		Local<Value> argv[3] = { Number::New(isolate, evt->data.size.w )
 			, Number::New( isolate, evt->data.size.h )
 			, Boolean::New( isolate, (bool)evt->data.move.start ) };
-		r = cb->Call( context, evt->control->state.Get( isolate ), 2, argv ).ToLocalChecked();
+		r = cb->Call( context, evt->control->state.Get( isolate ), 2, argv ).FromMaybe( Local<Value>() );
 		break;
 	}
 	case Event_Control_Move: {
@@ -251,7 +265,7 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		Local<Value> argv[3] = { Number::New( isolate, evt->data.move.x )
 			, Number::New( isolate, evt->data.move.y )
 			, Boolean::New( isolate, (bool)evt->data.move.start ) };
-		r = cb->Call( context, evt->control->state.Get( isolate ), 2, argv ).ToLocalChecked();
+		r = cb->Call( context, evt->control->state.Get( isolate ), 2, argv ).FromMaybe( Local<Value>() );
 		break;
 	}
 	case Event_Control_Close_Loop:
@@ -262,14 +276,14 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		//Local<Value> argv[1] = { localStringExternal( isolate, GetText( evt->data.console.text ) ) };
 		{
 			ListboxItemObject *lio = (ListboxItemObject *)evt->data.listbox.pli;
-			r = cb->Call( context, lio->_this.Get(isolate), 0, NULL ).ToLocalChecked();
+			r = cb->Call( context, lio->_this.Get(isolate), 0, NULL ).FromMaybe( Local<Value>() );
 		}
 		break;
 	case Event_Listbox_DoubleClick:
 		cb = Local<Function>::New( isolate, evt->control->listboxOnDouble );
 		{
 			ListboxItemObject *lio = (ListboxItemObject *)evt->data.listbox.pli;
-			r = cb->Call( context, lio->_this.Get( isolate ), 0, NULL ).ToLocalChecked();
+			r = cb->Call( context, lio->_this.Get( isolate ), 0, NULL ).FromMaybe( Local<Value>() );
 		}
 		break;
 	case Event_Listbox_Item_Opened:
@@ -278,13 +292,13 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		{
 			Local<Value> argv[1] = { evt->data.listbox.opened ? True( isolate ) : False( isolate ) };
 
-			r = cb->Call( context, lio->_this.Get( isolate ), 1, argv ).ToLocalChecked();
+			r = cb->Call( context, lio->_this.Get( isolate ), 1, argv ).FromMaybe( Local<Value>() );
 		}
 		break;
 	case Event_Menu_Item_Selected:
 		MenuItemObject* mio; mio = (MenuItemObject*)evt->data.popup.pmi;
 		cb = Local<Function>::New( isolate, mio->cbSelected );
-		r = cb->Call( context, mio->_this.Get(isolate), 0, NULL ).ToLocalChecked();
+		r = cb->Call( context, mio->_this.Get(isolate), 0, NULL ).FromMaybe( Local<Value>() );
 		break;
 	}
 	if( evt->waiter ) {
@@ -702,8 +716,32 @@ void ControlObject::Init( Local<Object> _exports ) {
 			// and is generally redundant.
 		if( !g.pii ) g.pii = GetImageInterface();
 		g.pdi = GetDisplayInterface();
-		SetControlImageInterface( g.pii );
-		SetControlInterface( g.pdi );
+		{
+			// PSI may use different interfaces than the rest of sack-gui. The
+			// host window (sack_render_module) must stay on the OS render
+			// interface in g.pdi, so aliasing 'render' in interface.conf can't
+			// be used to put PSI frames on the webgpu surface -- that would
+			// make the host window virtual too. These options name PSI's own:
+			//   SACK/PSI/Render Interface = webgpu.render
+			//   SACK/PSI/Image Interface  = webgpu.image
+			// Empty (the default) keeps the display defaults. Set them (e.g.
+			// sack.DB so()) before sack-gui loads; read once, here.
+			TEXTCHAR name[128];
+			PRENDER_INTERFACE psi_pdi = g.pdi;
+			PIMAGE_INTERFACE  psi_pii = g.pii;
+			if( SACK_GetProfileString( NULL, "SACK/PSI/Render Interface", "", name, sizeof( name ) ) && name[0] ) {
+				PRENDER_INTERFACE pdi = (PRENDER_INTERFACE)GetInterface( name );
+				if( pdi ) psi_pdi = pdi;
+				else lprintf( "SACK/PSI/Render Interface: '%s' is not registered; PSI keeps the default", name );
+			}
+			if( SACK_GetProfileString( NULL, "SACK/PSI/Image Interface", "", name, sizeof( name ) ) && name[0] ) {
+				PIMAGE_INTERFACE pii = (PIMAGE_INTERFACE)GetInterface( name );
+				if( pii ) psi_pii = pii;
+				else lprintf( "SACK/PSI/Image Interface: '%s' is not registered; PSI keeps the default", name );
+			}
+			SetControlImageInterface( psi_pii );
+			SetControlInterface( psi_pdi );
+		}
 
 		_exports->Set( context, localStringExternal( isolate, "PSI" ), exports );
 		// Prepare constructor template
@@ -2387,8 +2425,8 @@ static int CPROC onLoad( PSI_CONTROL pc, PTEXT params ) {
 	ControlObject **me = ControlData( ControlObject **, pc );
 
 	Local<Function> cb = Local<Function>::New( isolate, registration->cbLoadEvent );
-	Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).ToLocalChecked();
-
+	Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).FromMaybe( Local<Value>() );
+	if( retval.IsEmpty() ) return 0; // exception pending; the JS caller receives it
 	return retval->ToInt32(context).ToLocalChecked()->Value();
 }
 
@@ -2413,8 +2451,8 @@ static int CPROC onCreate( PSI_CONTROL pc ) {
 		// controls get wrapped sooner... 
 		// ControlObject::wrapSelf( isolate, me[0], psiLocal.newControl );
 
-		Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).ToLocalChecked();
-
+		Local<Value> retval = cb->Call( context, psiLocal.newControl, 0, NULL ).FromMaybe( Local<Value>() );
+		if( retval.IsEmpty() ) return 0; // exception pending; the JS caller receives it
 		return retval->ToInt32( context ).ToLocalChecked()->Value();
 	}
 

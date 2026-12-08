@@ -45,6 +45,39 @@ extern void  CPROC wgpu_ResetImageBuffers      ( Image img, LOGICAL image_only )
 static IMAGE_INTERFACE WebgpuImageInterface;
 static int  install_done = 0;
 
+// Loader wrappers: note the decoders' byte order (bGLColorMode at the moment
+// they ran) on the loaded image, so its texture upload picks RGBA or BGRA.
+static int current_order( PIMAGE_INTERFACE cpu )
+{
+	return ( cpu && cpu->bGLColorMode && cpu->bGLColorMode[0] ) ? 1 : 2;
+}
+static Image note_order( Image img, int order )
+{
+	if( img ) {
+		struct webgpu_per_image *pi = webgpu_per_image_get( img );
+		if( pi ) pi->src_order_ = order;
+	}
+	return img;
+}
+static Image CPROC wgpu_LoadImageFileEx( CTEXTSTR name DBG_PASS )
+{
+	PIMAGE_INTERFACE cpu = webgpu_image_get_cpu();
+	int order = current_order( cpu );
+	return note_order( cpu->_LoadImageFileEx( name DBG_RELAY ), order );
+}
+static Image CPROC wgpu_LoadImageFileFromGroupEx( INDEX group, CTEXTSTR name DBG_PASS )
+{
+	PIMAGE_INTERFACE cpu = webgpu_image_get_cpu();
+	int order = current_order( cpu );
+	return note_order( cpu->_LoadImageFileFromGroupEx( group, name DBG_RELAY ), order );
+}
+static Image CPROC wgpu_DecodeMemoryToImage( uint8_t *buf, size_t size )
+{
+	PIMAGE_INTERFACE cpu = webgpu_image_get_cpu();
+	int order = current_order( cpu );
+	return note_order( cpu->_DecodeMemoryToImage( buf, size ), order );
+}
+
 static void install_overrides( void )
 {
 	if( install_done )
@@ -86,6 +119,9 @@ static void install_overrides( void )
 	WebgpuImageInterface._IsImageTargetFinal      = wgpu_IsImageTargetFinal;
 	WebgpuImageInterface._UnmakeImageFileEx       = wgpu_UnmakeImageFileEx;
 	WebgpuImageInterface._ResetImageBuffers       = wgpu_ResetImageBuffers;
+	if( cpu->_LoadImageFileEx )          WebgpuImageInterface._LoadImageFileEx          = wgpu_LoadImageFileEx;
+	if( cpu->_LoadImageFileFromGroupEx ) WebgpuImageInterface._LoadImageFileFromGroupEx = wgpu_LoadImageFileFromGroupEx;
+	if( cpu->_DecodeMemoryToImage )      WebgpuImageInterface._DecodeMemoryToImage      = wgpu_DecodeMemoryToImage;
 
 	install_done = 1;
 }

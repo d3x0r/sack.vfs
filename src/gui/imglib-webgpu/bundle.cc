@@ -67,7 +67,7 @@ static void vert_pool_free( struct vert_pool *p )
 	p->data = NULL; p->used = 0; p->avail = 0;
 }
 
-enum batch_kind { BATCH_SOLID, BATCH_TEXTURED, BATCH_MULTI, BATCH_NORMAL };
+enum batch_kind { BATCH_SOLID, BATCH_TEXTURED, BATCH_MULTI, BATCH_NORMAL, BATCH_CUSTOM };
 
 struct draw_batch
 {
@@ -75,6 +75,7 @@ struct draw_batch
 	uint32_t        first_vert;    // index (not byte offset) into pool
 	uint32_t        vert_count;
 	Image           source_image;  // for batches that need per-source bind groups
+	struct webgpu_custom_shader *custom;   // BATCH_CUSTOM: holds a reference
 };
 
 } // anon
@@ -102,9 +103,21 @@ struct webgpu_op_list *webgpu_op_list_new( void )
 	return ops;
 }
 
+// Custom batches hold a reference to their shader (so a re-record never sees
+// a freed one); dropping the batches drops those.
+static void release_custom_refs( struct webgpu_op_list *ops )
+{
+	for( size_t i = 0; i < ops->batch_count; i++ )
+		if( ops->batches[i].kind == BATCH_CUSTOM && ops->batches[i].custom ) {
+			webgpu_custom_shader_release( ops->batches[i].custom );
+			ops->batches[i].custom = NULL;
+		}
+}
+
 void webgpu_op_list_reset( struct webgpu_op_list *ops )
 {
 	if( !ops ) return;
+	release_custom_refs( ops );
 	ops->solid.used    = 0;
 	ops->textured.used = 0;
 	ops->multi.used    = 0;
@@ -114,6 +127,7 @@ void webgpu_op_list_reset( struct webgpu_op_list *ops )
 void webgpu_op_list_release( struct webgpu_op_list *ops )
 {
 	if( !ops ) return;
+	release_custom_refs( ops );
 	vert_pool_free( &ops->solid );
 	vert_pool_free( &ops->textured );
 	vert_pool_free( &ops->multi );
@@ -134,7 +148,9 @@ static struct draw_batch *get_or_extend_batch( struct webgpu_op_list *ops,
 	// If the last batch matches (same kind, same source), extend it.
 	if( ops->batch_count > 0 ) {
 		struct draw_batch *last = &ops->batches[ ops->batch_count - 1 ];
-		if( last->kind == kind && last->source_image == source ) {
+		// Custom batches are keyed by shader, not source: never merged here
+		// (webgpu_op_list_custom_quad merges same-shader runs itself).
+		if( kind != BATCH_CUSTOM && last->kind == kind && last->source_image == source ) {
 			last->vert_count += new_verts;
 			return last;
 		}
@@ -155,6 +171,7 @@ static struct draw_batch *get_or_extend_batch( struct webgpu_op_list *ops,
 	b->first_vert   = first_vert;
 	b->vert_count   = new_verts;
 	b->source_image = source;
+	b->custom       = NULL;
 	return b;
 }
 
@@ -252,6 +269,28 @@ void webgpu_op_list_normal_quad( struct webgpu_op_list *ops,
 	get_or_extend_batch( ops, BATCH_NORMAL, source, first_vert, 6 );
 }
 
+// A quad drawn by a caller-supplied fragment shader. Uses the textured vertex
+// pool/layout (pos + uv; tint unused). uv runs 0..1 across the quad.
+void webgpu_op_list_custom_quad( struct webgpu_op_list *ops,
+                                 const float verts[4][2],
+                                 struct webgpu_custom_shader *shader )
+{
+	if( !ops || !shader ) return;
+	static const float uvs[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+	uint32_t first_vert;
+	append_textured_verts( &ops->textured, verts, uvs, 0, &first_vert );
+	if( ops->batch_count > 0 ) {
+		struct draw_batch *last = &ops->batches[ ops->batch_count - 1 ];
+		if( last->kind == BATCH_CUSTOM && last->custom == shader ) {
+			last->vert_count += 6;
+			return;
+		}
+	}
+	struct draw_batch *b = get_or_extend_batch( ops, BATCH_CUSTOM, NULL, first_vert, 6 );
+	b->custom = shader;
+	webgpu_custom_shader_addref( shader );
+}
+
 void webgpu_op_list_multi_quad( struct webgpu_op_list *ops,
                                  const float verts[4][2],
                                  const float uvs[4][2],
@@ -299,19 +338,23 @@ void webgpu_op_list_multi_quad( struct webgpu_op_list *ops,
 // a one-shot warning and the bundle slot stays empty.
 
 WGPURenderBundle webgpu_op_list_record( struct webgpu_op_list *ops,
-                                         WGPUTextureFormat color_format )
+                                         WGPUTextureFormat color_format,
+                                         WGPUBindGroup draw_bg,
+                                         int world )
 {
-	if( !ops || ops->batch_count == 0 )
+	if( !ops || ops->batch_count == 0 || !draw_bg )
 		return NULL;
 	if( !webgpu_image_ensure_init() )
 		return NULL;
 
-	WGPURenderPipeline pipe_solid = webgpu_image_get_pipe_solid();
+	// A bundle bakes in its pipelines, so HUD and world-panel bundles differ;
+	// the walker re-records when an image switches between the two.
+	WGPURenderPipeline pipe_solid = webgpu_image_get_pipe_solid( world );
 	if( !pipe_solid )
 		return NULL;
-	WGPURenderPipeline pipe_textured = webgpu_image_get_pipe_textured();
-	WGPURenderPipeline pipe_multi    = webgpu_image_get_pipe_multi();
-	WGPURenderPipeline pipe_normal   = webgpu_image_get_pipe_normal();
+	WGPURenderPipeline pipe_textured = webgpu_image_get_pipe_textured( world );
+	WGPURenderPipeline pipe_multi    = webgpu_image_get_pipe_multi( world );
+	WGPURenderPipeline pipe_normal   = webgpu_image_get_pipe_normal( world );
 
 	// Upload vert pools. Each becomes a transient WGPUBuffer that lives
 	// for the lifetime of the bundle (Dawn keeps referenced resources
@@ -329,31 +372,43 @@ WGPURenderBundle webgpu_op_list_record( struct webgpu_op_list *ops,
 	WGPUBuffer vb_textured = make_vb( &ops->textured );  // shared by textured+normal
 	WGPUBuffer vb_multi    = make_vb( &ops->multi );
 
+	// Bundle must match the executing pass's attachment state. HUD bundles
+	// run in the canvas pass; world bundles in the world target (three's
+	// scene pass -- possibly offscreen, float, MSAA). Depth is declared but
+	// promised read-only: nothing here writes depth (or stencil).
+	WGPUTextureFormat depth_format = l.surface_depth_format_;
+	uint32_t          samples      = 1;
+	if( world ) {
+		int linear;
+		webgpu_image_world_target( &color_format, &depth_format, &samples, &linear );
+	}
 	WGPURenderBundleEncoderDescriptor bed = {};
 	bed.colorFormatCount   = 1;
 	bed.colorFormats       = &color_format;
-	// Bundle must match the executing pass's attachment state. If the
-	// binding has told us there's a depth-stencil attachment on the
-	// surface pass (e.g. three.js 3D content sharing the pass with our
-	// HUD), we record the bundle with that format and promise to not
-	// write depth — pure 2D content has no depth-touching ops.
-	bed.depthStencilFormat = l.surface_depth_format_;
-	if( l.surface_depth_format_ != WGPUTextureFormat_Undefined ) {
+	bed.depthStencilFormat = depth_format;
+	if( depth_format != WGPUTextureFormat_Undefined ) {
 		bed.depthReadOnly   = true;
+		bed.stencilReadOnly = true;
 	}
-	bed.sampleCount        = 1;
+	bed.sampleCount        = samples;
 	WGPURenderBundleEncoder enc = wgpuDeviceCreateRenderBundleEncoder( l.device_, &bed );
 
 	// Globals bind group at @group(0) is shared by every pipeline; bind once.
 	wgpuRenderBundleEncoderSetBindGroup( enc, 0, l.globals_group_, 0, NULL );
+	// Per-image Draw uniform at @group(1): also shared by every pipeline.
+	// The bundle captures the bind group, not the values -- the walker
+	// rewrites the buffer behind it to move the image without re-recording.
+	wgpuRenderBundleEncoderSetBindGroup( enc, 1, draw_bg, 0, NULL );
 
 	enum batch_kind last_kind = BATCH_SOLID;
 	Image           last_src  = NULL;
+	struct webgpu_custom_shader *last_custom = NULL;
 	int             pipeline_set = 0;
 
 	for( size_t i = 0; i < ops->batch_count; i++ ) {
 		struct draw_batch *b = &ops->batches[i];
-		if( !pipeline_set || b->kind != last_kind ) {
+		if( !pipeline_set || b->kind != last_kind
+		    || ( b->kind == BATCH_CUSTOM && b->custom != last_custom ) ) {
 			WGPURenderPipeline p = NULL;
 			WGPUBuffer         vb = NULL;
 			switch( b->kind ) {
@@ -361,21 +416,34 @@ WGPURenderBundle webgpu_op_list_record( struct webgpu_op_list *ops,
 			case BATCH_TEXTURED: p = pipe_textured; vb = vb_textured; break;
 			case BATCH_MULTI:    p = pipe_multi;    vb = vb_multi;    break;
 			case BATCH_NORMAL:   p = pipe_normal;   vb = vb_textured; break;
+			case BATCH_CUSTOM:
+				p  = webgpu_custom_shader_pipeline( b->custom, world );
+				vb = vb_textured;
+				break;
 			}
-			if( !p ) continue;
+			if( !p ) { pipeline_set = 0; continue; }
 			wgpuRenderBundleEncoderSetPipeline( enc, p );
 			if( vb )
 				wgpuRenderBundleEncoderSetVertexBuffer( enc, 0, vb, 0, WGPU_WHOLE_SIZE );
 			last_kind    = b->kind;
 			last_src     = NULL;   // force per-source bind group rebind
+			last_custom  = NULL;
 			pipeline_set = 1;
 		}
-		if( b->kind != BATCH_SOLID && b->source_image != last_src ) {
+		if( b->kind == BATCH_CUSTOM ) {
+			if( b->custom != last_custom ) {
+				WGPUBindGroup bg = webgpu_custom_shader_bind_group( b->custom );
+				if( bg )
+					wgpuRenderBundleEncoderSetBindGroup( enc, 2, bg, 0, NULL );
+				last_custom = b->custom;
+			}
+		}
+		else if( b->kind != BATCH_SOLID && b->source_image != last_src ) {
 			WGPUBindGroup bg = ( b->kind == BATCH_NORMAL )
 				? webgpu_image_get_normal_bg ( b->source_image )
 				: webgpu_image_get_diffuse_bg( b->source_image );
 			if( bg )
-				wgpuRenderBundleEncoderSetBindGroup( enc, 1, bg, 0, NULL );
+				wgpuRenderBundleEncoderSetBindGroup( enc, 2, bg, 0, NULL );
 			last_src = b->source_image;
 		}
 		wgpuRenderBundleEncoderDraw( enc, b->vert_count, 1, b->first_vert, 0 );
@@ -389,10 +457,11 @@ WGPURenderBundle webgpu_op_list_record( struct webgpu_op_list *ops,
 	if( vb_textured ) wgpuBufferRelease( vb_textured );
 	if( vb_multi )    wgpuBufferRelease( vb_multi );
 
-	// Reset so the caller can append the next frame's ops fresh. The
-	// bundle retains its own copies of everything it needs.
-	webgpu_op_list_reset( ops );
-
+	// The op-list is deliberately NOT reset here. It stays as the retained
+	// source of this bundle so a re-record (depth-format change, a dirty
+	// with no new draws) reproduces it instead of encoding an empty list
+	// and dropping the image. The walker sets needs_reset_, so the next
+	// draw op on this image clears the list before appending.
 	return bundle;
 }
 

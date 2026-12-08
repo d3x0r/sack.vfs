@@ -61,6 +61,9 @@ public:
 	// a webgpu-bound surface routes through the per-image pii (= webgpu
 	// imglib driver) and lays down textured quads sampling the font atlas.
 	static void text( const FunctionCallbackInfo<Value>& args );
+	// image.drawShader( shader, x, y, w, h ) -- a sack.ImageShader quad on a
+	// webgpu-drawn image (part of its repaint, like any draw). No CPU path.
+	static void drawShader( const FunctionCallbackInfo<Value>& args );
 	static void getInverted(const FunctionCallbackInfo<Value>& args);
 	static void setInverted(const FunctionCallbackInfo<Value>& args);
 
@@ -77,6 +80,10 @@ public:
 };
 
 
+
+// sack.ImageShader( wgsl, { uniformSize, storageSize } ) -- see the custom
+// shader contract in imglib-webgpu/local.h. Defined in sack_image_module.cc.
+void InitImageShader( Isolate *isolate, Local<Object> exports );
 
 class FontObject : public node::ObjectWrap{
 public:

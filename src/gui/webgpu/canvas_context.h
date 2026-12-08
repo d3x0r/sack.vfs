@@ -56,6 +56,12 @@ public:
 	// invalidation — CDATA palette references stay correct.
 	static void refreshPSIPalette( const v8::FunctionCallbackInfo<v8::Value>& );
 
+	// World-space PSI panels (sack-specific). setWorldCamera(proj, view)
+	// takes three.js column-major matrices, once per frame; dispatchRay(
+	// origin, dir, buttons) routes a world ray into the nearest posed panel.
+	static void setWorldCamera( const v8::FunctionCallbackInfo<v8::Value>& );
+	static void dispatchRay( const v8::FunctionCallbackInfo<v8::Value>& );
+
 	// Not in the WebGPU spec (browsers auto-present), but required for
 	// native runners — call after each frame's queue submission.
 	static void present          ( const v8::FunctionCallbackInfo<v8::Value>& );

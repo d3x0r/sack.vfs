@@ -102,9 +102,10 @@ endif( CMAKE_COMPILER_IS_GNUCC )
 
 #ADD_DEFINITIONS( -DNO_OPEN_MACRO )
 
-if( ${CMAKE_BUILD_TYPE} MATCHES "[dD][eE][bB][uU][gG]" )
-   ADD_DEFINITIONS( -D_DEBUG )
-endif( ${CMAKE_BUILD_TYPE} MATCHES "[dD][eE][bB][uU][gG]" )
+# Per-config, not a configure-time test of CMAKE_BUILD_TYPE: under a
+# multi-config generator (Visual Studio) that value is fixed at configure time
+# and leaked _DEBUG into RelWithDebInfo, which must only get _DEBUG_INFO below.
+add_compile_definitions( $<$<CONFIG:Debug>:_DEBUG> )
 
 # Visual Studio's headers change with _DEBUG defined -- it selects
 # _ITERATOR_DEBUG_LEVEL=2 and the debug CRT -- so a build that links release
@@ -289,6 +290,7 @@ if( INCLUDE_DAWN )
 		src/gui/imglib-webgpu/driver.cc
 		src/gui/imglib-webgpu/driver_pipelines.cc
 		src/gui/imglib-webgpu/bundle.cc
+		src/gui/imglib-webgpu/cell_sheet.cc
 		src/gui/imglib-webgpu/interface_image.cc
 		src/gui/imglib-webgpu/image_ops.cc
 		src/gui/imglib-webgpu/line_ops.cc
@@ -298,6 +300,7 @@ if( INCLUDE_DAWN )
 		src/gui/imglib-webgpu/render3d_ops.cc
 		src/gui/imglib-webgpu/interface_render.cc
 		src/gui/imglib-webgpu/render_ops.cc
+		src/gui/imglib-webgpu/pose.cc
 		src/gui/imglib-webgpu/shaders.wgsl
 	)
 

@@ -6,12 +6,35 @@
 #include "sack_dom_key_names.h"   // kDomKeyName / kDomCodeName / sack_vk_to_dom_keyCode
 
 extern "C" void* sack_image_get_webgpu_reverse_for_render(void);
+extern "C" int webgpu_render_set_pose( void *r, const float p[3], const float rot[3], float scale );
+extern "C" int webgpu_render_set_max_distance( void *r, float d );
+extern "C" int webgpu_render_dispatch_mouse( int32_t x, int32_t y, uint32_t b );
+extern "C" int webgpu_render_dispatch_key( uint32_t key );
+
+extern "C" int webgpu_render_is_virtual( void *r );
 
 struct render_private_data {
 	PLIST renderers;
 	PIMAGE_INTERFACE pri_gpu_image;
 	PRENDER_INTERFACE pri_gpu_render;
 } render_global;
+
+// Per-object render interface (RenderObject::pri), falling back to g.pdi.
+// Calls that take this object's PRENDERER go through RCALL / RINTF instead of
+// the global render.h macros, which always use g.pdi. RCALL skips entries
+// the interface leaves NULL -- webgpu.render fills only what PSI needs, so
+// e.g. touch/pen/relative-mouse are no-ops on a virtual renderer rather
+// than a call through NULL.
+#define RINTF( ro ) ( (ro)->pri ? (PRENDER_INTERFACE)(ro)->pri : g.pdi )
+#define RCALL( ro, name, args ) \
+	do { PRENDER_INTERFACE _ri = RINTF( ro ); \
+	     if( _ri && _ri->_##name ) _ri->_##name args; } while( 0 )
+
+// Value-returning form: `fallback` when the entry is missing.
+static Image RGetDisplayImage( RenderObject *ro ) {
+	PRENDER_INTERFACE ri = RINTF( ro );
+	return ( ri && ri->_GetDisplayImage ) ? ri->_GetDisplayImage( ro->r ) : NULL;
+}
 
 struct optionStrings {
 	Isolate* isolate;
@@ -272,7 +295,7 @@ static Local<Value> ProcessEvent( Isolate* isolate, struct event *evt, RenderObj
 		break;
 	case Event_Render_Draw:
 		if (r->surface.IsEmpty()) {
-			Local<Object> img= ImageObject::NewImage(isolate, GetDisplayImage(r->r), TRUE);
+			Local<Object> img= ImageObject::NewImage(isolate, RGetDisplayImage(r), TRUE);
 			r->surface.Reset(isolate, img);
 			if (r->has_webgpu_context) {
 				ImageObject* io = ImageObject::Unwrap(isolate, img);
@@ -550,8 +573,9 @@ void RenderObject::Init( Local<Object> exports ) {
 	}
 	render_global.pri_gpu_image = (PIMAGE_INTERFACE)GetInterface( "webgpu.image" );
 
-	// this should just be this?
-	//render_global.pri_gpu_render = GetInterface( "webgpu.render" );
+	// Bound per object by setRenderer() for virtual renderers only; the
+	// global g.pdi stays the OS interface (host windows).
+	render_global.pri_gpu_render = (PRENDER_INTERFACE)GetInterface( "webgpu.render" );
 
 		Isolate* isolate = Isolate::GetCurrent();
 		Local<Context> context = isolate->GetCurrentContext();
@@ -565,6 +589,7 @@ void RenderObject::Init( Local<Object> exports ) {
 
 		// Prototype
 		NODE_SET_PROTOTYPE_METHOD( renderTemplate, "getImage", RenderObject::getImage );
+		NODE_SET_PROTOTYPE_METHOD( renderTemplate, "setPose", RenderObject::setPose );
 		NODE_SET_PROTOTYPE_METHOD( renderTemplate, "setDraw", RenderObject::setDraw );
 		NODE_SET_PROTOTYPE_METHOD( renderTemplate, "setMouse", RenderObject::setMouse );
 		NODE_SET_PROTOTYPE_METHOD( renderTemplate, "setTouch", RenderObject::setTouch );
@@ -640,10 +665,18 @@ RenderObject::RenderObject( int attr, const char *title, int x, int y, int w, in
 	receive_queue = NULL;
 	closed = 0;
 	has_webgpu_context = 0;
+	pri = NULL;   // opened through g.pdi: an OS window
 }
 
+// Wrap an existing renderer (e.g. a PSI frame's, from frame.renderer). It
+// was an empty stub -- so such objects kept r == NULL. A webgpu.render
+// virtual renderer gets the webgpu interface; anything else is an OS window
+// on g.pdi.
 void RenderObject::setRenderer(PRENDERER r) {
-
+	this->r = r;
+	pri = ( r && render_global.pri_gpu_render && webgpu_render_is_virtual( r ) )
+		? (struct render_interface_tag *)render_global.pri_gpu_render
+		: NULL;
 }
 
 RenderObject::~RenderObject() {
@@ -790,7 +823,7 @@ void RenderObject::getCoordinate( const FunctionCallbackInfo<Value>& args ) {
 	struct optionStrings* strings = getStrings( isolate );
 	int32_t x, y;
 	uint32_t w, h;
-	GetDisplayPosition( me->r, &x, &y, &w, &h );
+	RCALL( me, GetDisplayPosition, ( me->r, &x, &y, &w, &h ) );
 	switch( coord ) {
 	case 2:
 		args.GetReturnValue().Set(Integer::New(isolate, w));
@@ -831,34 +864,34 @@ void RenderObject::setCoordinate( const FunctionCallbackInfo<Value>& args ) {
 			w = (int32_t)o->IntegerValue(context).ToChecked();
 			{
 				uint32_t h;
-				GetDisplayPosition(me->r, nullptr, nullptr, nullptr, &h);
-				SizeDisplay(me->r, w, h);
+				RCALL( me, GetDisplayPosition, (me->r, nullptr, nullptr, nullptr, &h) );
+				RCALL( me, SizeDisplay, (me->r, w, h) );
 			}
 			break;
 		case 3:
 			h = (int32_t)o->IntegerValue(context).ToChecked();
 			{
 				uint32_t w;
-				GetDisplayPosition(me->r, nullptr, nullptr, &w, nullptr);
-				SizeDisplay(me->r, w, h);
+				RCALL( me, GetDisplayPosition, (me->r, nullptr, nullptr, &w, nullptr) );
+				RCALL( me, SizeDisplay, (me->r, w, h) );
 			}
 			break;
 		case 10:
 			x = (int32_t)o->Get( context, strings->xString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
 			y = (int32_t)o->Get( context, strings->yString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
-			MoveDisplay( me->r, x, y );
+			RCALL( me, MoveDisplay, ( me->r, x, y ) );
 			break;
 		case 11:
 			w = (uint32_t)o->Get( context, strings->wString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
 			h = (uint32_t)o->Get( context, strings->hString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
-			SizeDisplay( me->r, w, h );
+			RCALL( me, SizeDisplay, ( me->r, w, h ) );
 			break;
 		case 12:
 			x = (int32_t)o->Get( context, strings->xString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
 			y = (int32_t)o->Get( context, strings->yString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
 			w = (uint32_t)o->Get( context, strings->wString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
 			h = (uint32_t)o->Get( context, strings->hString->Get( isolate ) ).ToLocalChecked()->IntegerValue( context ).ToChecked();
-			MoveSizeDisplay( me->r, x, y, w, h );
+			RCALL( me, MoveSizeDisplay, ( me->r, x, y, w, h ) );
 			break;
 		}
 	}
@@ -895,13 +928,13 @@ void RenderObject::close( const FunctionCallbackInfo<Value>& args ) {
 void RenderObject::lockMouse(const FunctionCallbackInfo<Value>& args) {
 	RenderObject* r = ObjectWrap::Unwrap<RenderObject>(args.This());
 	r->mouseRelative_ = true;
-	RelativeMouse(r->r, TRUE);
+	RCALL( r, RelativeMouse, (r->r, TRUE) );
 }
 
 void RenderObject::unlockMouse(const FunctionCallbackInfo<Value>& args) {
 	RenderObject* r = ObjectWrap::Unwrap<RenderObject>(args.This());
 	r->mouseRelative_ = false;
-	RelativeMouse(r->r, FALSE);
+	RCALL( r, RelativeMouse, (r->r, FALSE) );
 	// The cursor is sitting at the window centre, while lastMouse* still holds
 	// wherever it was when the lock began. Forgetting the old position stops
 	// the first unlocked move reporting the distance between the two as real
@@ -981,7 +1014,7 @@ void RenderObject::getContext( const FunctionCallbackInfo<Value>& args ) {
 		// drop any previously-built surface ImageObject so the next draw
 		// callback rebuilds it with the per-object pii override.
 		r->has_webgpu_context = 1;
-		Image display = GetDisplayImage( r->r );
+		Image display = RGetDisplayImage( r );
 		if( display ) {
 			display->flags |=  IF_FLAG_FINAL_RENDER;
 			display->flags &= ~IF_FLAG_IN_MEMORY;
@@ -1023,6 +1056,50 @@ void RenderObject::getContext( const FunctionCallbackInfo<Value>& args ) {
 	args.GetReturnValue().Set( Null( isolate ) );
 }
 
+// renderer.setPose( position[3], rotation[3], scale [, maxDistance] ) -> bool
+// renderer.setPose( null )                            -> back to the HUD
+// maxDistance (world units): beyond it the panel is culled -- not drawn, not
+// hit, redraws held. Omitted = unchanged; 0 = the global default option.
+// Places a PSI frame opened through webgpu.render into 3-space: rotation is
+// an axis*angle vector (radians), scale is world units per pixel. Returns
+// false if this renderer isn't a webgpu.render virtual renderer (e.g. an OS
+// window), in which case nothing changes.
+static bool read_vec3( Isolate *isolate, Local<Value> v, float out[3] ) {
+	if( !v->IsObject() ) return false;
+	Local<Context> context = isolate->GetCurrentContext();
+	Local<Object> o = v.As<Object>();
+	for( int i = 0; i < 3; i++ ) {
+		Local<Value> e;
+		if( !o->Get( context, (uint32_t)i ).ToLocal( &e ) || !e->IsNumber() )
+			return false;
+		out[i] = (float)e.As<Number>()->Value();
+	}
+	return true;
+}
+
+void RenderObject::setPose( const FunctionCallbackInfo<Value>& args ) {
+	Isolate* isolate = args.GetIsolate();
+	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
+	int ok;
+	if( args.Length() < 1 || args[0]->IsNullOrUndefined() ) {
+		ok = webgpu_render_set_pose( r->r, NULL, NULL, 1.0f );
+	} else {
+		float p[3], rot[3] = { 0, 0, 0 };
+		if( !read_vec3( isolate, args[0], p )
+		    || ( args.Length() >= 2 && !args[1]->IsNullOrUndefined() && !read_vec3( isolate, args[1], rot ) ) ) {
+			isolate->ThrowException( Exception::TypeError( localStringExternal( isolate,
+				"setPose( position[3], rotation[3], scale ) or setPose( null )" ) ) );
+			return;
+		}
+		float scale = ( args.Length() >= 3 && args[2]->IsNumber() )
+			? (float)args[2].As<Number>()->Value() : 1.0f;
+		ok = webgpu_render_set_pose( r->r, p, rot, scale );
+		if( ok && args.Length() >= 4 && args[3]->IsNumber() )
+			webgpu_render_set_max_distance( r->r, (float)args[3].As<Number>()->Value() );
+	}
+	args.GetReturnValue().Set( ok ? true : false );
+}
+
 void RenderObject::getImage( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
@@ -1034,7 +1111,7 @@ void RenderObject::getImage( const FunctionCallbackInfo<Value>& args ) {
 	struct image_interface_tag *pii = r->has_webgpu_context
 		? (struct image_interface_tag *)render_global.pri_gpu_image
 		: NULL;
-	Local<Object> img = ImageObject::NewImage(isolate, GetDisplayImage(r->r), TRUE, pii);
+	Local<Object> img = ImageObject::NewImage(isolate, RGetDisplayImage(r), TRUE, pii);
 	r->surface.Reset( isolate, img );
 	args.GetReturnValue().Set( img );
 }
@@ -1042,7 +1119,7 @@ void RenderObject::getImage( const FunctionCallbackInfo<Value>& args ) {
 void RenderObject::redraw( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
-	Redraw( r->r );
+	RCALL( r, Redraw, ( r->r ) );
 }
 
 void RenderObject::update( const FunctionCallbackInfo<Value>& args ) {
@@ -1056,11 +1133,11 @@ void RenderObject::update( const FunctionCallbackInfo<Value>& args ) {
 		y = (int)args[1]->IntegerValue(context).ToChecked();
 		w = (int)args[2]->IntegerValue(context).ToChecked();
 		h = (int)args[3]->IntegerValue(context).ToChecked();
-		UpdateDisplayPortion( r->r, x,y,w,h );
+		RCALL( r, UpdateDisplayPortionEx, ( r->r, x,y,w,h DBG_SRC ) );
 		r->updated = 1;
 	}
 	else  {
-		UpdateDisplayPortion( r->r, 0, 0, 0, 0 );
+		RCALL( r, UpdateDisplayPortionEx, ( r->r, 0, 0, 0, 0 DBG_SRC ) );
 		r->updated = 1;
 	}
 }
@@ -1095,25 +1172,32 @@ void RenderObject::show( const FunctionCallbackInfo<Value>& args ) {
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
 	// UpdateDisplay deadlocks; so use this method instead....
 	// this means the display is not nessecarily shown when this returns, but will be.
-	RestoreDisplay( r->r );
+	RCALL( r, RestoreDisplay, ( r->r ) );
 }
 
 void RenderObject::hide( const FunctionCallbackInfo<Value>& args ) {
 	//Isolate* isolate = args.GetIsolate();
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
-	HideDisplay( r->r );
+	RCALL( r, HideDisplay, ( r->r ) );
 }
 
 void RenderObject::reveal( const FunctionCallbackInfo<Value>& args ) {
 	//Isolate* isolate = args.GetIsolate();
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
-	RestoreDisplay( r->r );
+	RCALL( r, RestoreDisplay, ( r->r ) );
 }
 
 static uintptr_t CPROC doMouse( uintptr_t psv, int32_t x, int32_t y, uint32_t b ) {
 	RenderObject *r = (RenderObject *)psv;
 	//lprintf( "Mouse:%d,%d,%d", x, y, b );
 	if( r->closed ) return 0;
+
+	// PSI frames hosted on this window's webgpu surface (webgpu.render) see
+	// the mouse first; one that takes it consumes the event and JS doesn't
+	// get it. World-space panels aren't hit here -- JS routes those with
+	// ctx.dispatchRay() from its own raycast.
+	if( r->has_webgpu_context && webgpu_render_dispatch_mouse( x, y, b ) )
+		return 1;
 
 	// Fire the original "mouse" event (back-compat) only when something is
 	// listening. MakeEvent blocks until the V8 thread has run the event, and
@@ -1225,7 +1309,7 @@ void RenderObject::setMouse( const FunctionCallbackInfo<Value>& args ) {
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
 	Local<Function> arg0 = Local<Function>::Cast( args[0] );
 	r->cbMouse.Reset( isolate, arg0 );
-	SetMouseHandler( r->r, doMouse, (uintptr_t)r );
+	RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 }
 
 static int CPROC doTouch( uintptr_t psvUser, PINPUT_POINT pTouches, int nTouches ) {
@@ -1244,7 +1328,7 @@ void RenderObject::setTouch( const FunctionCallbackInfo<Value> &args ) {
 	RenderObject *r      = ObjectWrap::Unwrap<RenderObject>( args.This() );
 	Local<Function> arg0 = Local<Function>::Cast( args[ 0 ] );
 	r->cbTouch.Reset( isolate, arg0 );
-	SetTouchHandler( r->r, doTouch, (uintptr_t)r );
+	RCALL( r, SetTouchHandler, ( r->r, doTouch, (uintptr_t)r ) );
 #endif
 }
 
@@ -1262,7 +1346,7 @@ void RenderObject::setPen( const FunctionCallbackInfo<Value> &args ) {
 	RenderObject *r      = ObjectWrap::Unwrap<RenderObject>( args.This() );
 	Local<Function> arg0 = Local<Function>::Cast( args[ 0 ] );
 	r->cbMouse.Reset( isolate, arg0 );
-	SetPenHandler( r->r, doPen, (uintptr_t)r );
+	RCALL( r, SetPenHandler, ( r->r, doPen, (uintptr_t)r ) );
 #endif
 }
 
@@ -1277,7 +1361,7 @@ static int CPROC doRedraw( uintptr_t psv, PRENDERER out ) {
 					? (struct image_interface_tag *)render_global.pri_gpu_image
 					: NULL;
 				r->surface.Reset( r->isolate,
-					ImageObject::NewImage( r->isolate, GetDisplayImage( r->r ), TRUE, pii ) );
+					ImageObject::NewImage( r->isolate, RGetDisplayImage( r ), TRUE, pii ) );
 			}
 			Local<Value> argv[] = { Local<Object>::New( r->isolate, r->surface ) };
 			Local<Function> cb;
@@ -1300,7 +1384,7 @@ void RenderObject::setDraw( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
 	Local<Function> arg0 = Local<Function>::Cast( args[0] );
-	SetRedrawHandler( r->r, doRedraw, (uintptr_t)r );
+	RCALL( r, SetRedrawHandler, ( r->r, doRedraw, (uintptr_t)r ) );
 	r->cbDraw.Reset( isolate, arg0 );
 	
 }
@@ -1309,6 +1393,10 @@ void RenderObject::setDraw( const FunctionCallbackInfo<Value>& args ) {
 static int CPROC doKey( uintptr_t psv, uint32_t key ) {
 	RenderObject *r = (RenderObject *)psv;
 	if( r->closed ) return 0;
+
+	// Keys go to the focused PSI panel (the one last clicked) before JS.
+	if( r->has_webgpu_context && webgpu_render_dispatch_key( key ) )
+		return 1;
 
 	// An event with no listener comes back success=true -- the "allow it"
 	// default that Event_Init wants. For a key that answer means "handled",
@@ -1341,7 +1429,7 @@ void RenderObject::setKey( const FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
 	RenderObject *r = ObjectWrap::Unwrap<RenderObject>( args.This() );
 	Local<Function> arg0 = Local<Function>::Cast( args[0] );
-	SetKeyboardHandler( r->r, doKey, (uintptr_t)r );
+	RCALL( r, SetKeyboardHandler, ( r->r, doKey, (uintptr_t)r ) );
 	r->cbKey.Reset( isolate, arg0 );
 }
 
@@ -1381,33 +1469,33 @@ void RenderObject::on( const FunctionCallbackInfo<Value>& args ) {
 
 	String::Utf8Value fName( isolate, args[0] );
 	if( StrCmp( *fName, "draw" ) == 0 ) {
-		SetRedrawHandler( r->r, doRedraw, (uintptr_t)r );
+		RCALL( r, SetRedrawHandler, ( r->r, doRedraw, (uintptr_t)r ) );
 		r->cbDraw.Reset( isolate, arg1 );
 	}
 	else if( StrCmp( *fName, "mouse" ) == 0 ) {
-		SetMouseHandler( r->r, doMouse, (uintptr_t)r );
+		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 		r->cbMouse.Reset( isolate, arg1 );
 	}
 	else if( StrCmp( *fName, "touch" ) == 0 ) {
 #ifndef NO_TOUCH
-		SetTouchHandler( r->r, doTouch, (uintptr_t)r );
+		RCALL( r, SetTouchHandler, ( r->r, doTouch, (uintptr_t)r ) );
 		r->cbTouch.Reset( isolate, arg1 );
 #endif
 	}
 	else if( StrCmp( *fName, "pen" ) == 0 ) {
 #ifndef NO_PEN
-		SetPenHandler( r->r, doPen, (uintptr_t)r );
+		RCALL( r, SetPenHandler, ( r->r, doPen, (uintptr_t)r ) );
 		r->cbPen.Reset( isolate, arg1 );
 #endif
 	}
 	else if( StrCmp( *fName, "key" ) == 0 ) {
-		SetKeyboardHandler( r->r, doKey, (uintptr_t)r );
+		RCALL( r, SetKeyboardHandler, ( r->r, doKey, (uintptr_t)r ) );
 		r->cbKey.Reset( isolate, arg1 );
 	}
 	// Browser-shaped mouse events. All four route through doMouse which
 	// diffs sack's bitmask to synthesize down/up/move/wheel transitions.
 	else if( StrCmp( *fName, "mouseDown" ) == 0 || StrCmp( *fName, "mousedown" ) == 0 ) {
-		SetMouseHandler( r->r, doMouse, (uintptr_t)r );
+		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 		if( alreadyListening( isolate, r->cbMouseDown_listeners, arg1 ) ) return;
 		PERSISTENT_FUNCTION* ppf = new PERSISTENT_FUNCTION();
 		ppf->Reset(isolate, arg1);
@@ -1415,7 +1503,7 @@ void RenderObject::on( const FunctionCallbackInfo<Value>& args ) {
 		//r->cbMouseDown.Reset( isolate, arg1 );
 	}
 	else if( StrCmp( *fName, "mouseUp" ) == 0 || StrCmp( *fName, "mouseup" ) == 0 ) {
-		SetMouseHandler( r->r, doMouse, (uintptr_t)r );
+		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 		if( alreadyListening( isolate, r->cbMouseUp_listeners, arg1 ) ) return;
 		PERSISTENT_FUNCTION* ppf = new PERSISTENT_FUNCTION();
 		ppf->Reset(isolate, arg1);
@@ -1423,7 +1511,7 @@ void RenderObject::on( const FunctionCallbackInfo<Value>& args ) {
 		//r->cbMouseUp.Reset( isolate, arg1 );
 	}
 	else if( StrCmp( *fName, "mouseMove" ) == 0 || StrCmp( *fName, "mousemove" ) == 0 ) {
-		SetMouseHandler( r->r, doMouse, (uintptr_t)r );
+		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 		if( alreadyListening( isolate, r->cbMouseMove_listeners, arg1 ) ) return;
 		PERSISTENT_FUNCTION* ppf = new PERSISTENT_FUNCTION();
 		ppf->Reset(isolate, arg1);
@@ -1431,7 +1519,7 @@ void RenderObject::on( const FunctionCallbackInfo<Value>& args ) {
 		//r->cbMouseMove.Reset( isolate, arg1 );
 	}
 	else if( StrCmp( *fName, "wheel" ) == 0 || StrCmp(*fName, "DOMMouseScroll") == 0 || StrCmp(*fName, "mousewheel") == 0) {
-		SetMouseHandler( r->r, doMouse, (uintptr_t)r );
+		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 		if( alreadyListening( isolate, r->cbWheel_listeners, arg1 ) ) return;
 		PERSISTENT_FUNCTION* ppf = new PERSISTENT_FUNCTION();
 		ppf->Reset(isolate, arg1);
@@ -1440,7 +1528,7 @@ void RenderObject::on( const FunctionCallbackInfo<Value>& args ) {
 	}
 	// Browser-shaped keyboard events.
 	else if( StrCmp( *fName, "keyDown" ) == 0 || StrCmp( *fName, "keydown" ) == 0 ) {
-		SetKeyboardHandler( r->r, doKey, (uintptr_t)r );
+		RCALL( r, SetKeyboardHandler, ( r->r, doKey, (uintptr_t)r ) );
 		if( alreadyListening( isolate, r->cbKeyDown_listeners, arg1 ) ) return;
 		PERSISTENT_FUNCTION* ppf = new PERSISTENT_FUNCTION();
 		ppf->Reset(isolate, arg1);
@@ -1448,7 +1536,7 @@ void RenderObject::on( const FunctionCallbackInfo<Value>& args ) {
 		//r->cbKeyDown.Reset( isolate, arg1 );
 	}
 	else if( StrCmp( *fName, "keyUp" ) == 0 || StrCmp( *fName, "keyup" ) == 0 ) {
-		SetKeyboardHandler( r->r, doKey, (uintptr_t)r );
+		RCALL( r, SetKeyboardHandler, ( r->r, doKey, (uintptr_t)r ) );
 		if( alreadyListening( isolate, r->cbKeyUp_listeners, arg1 ) ) return;
 		PERSISTENT_FUNCTION* ppf = new PERSISTENT_FUNCTION();
 		ppf->Reset(isolate, arg1);

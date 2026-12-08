@@ -19,7 +19,9 @@ extern "C" void wgpuClearActiveSurface( void );
 namespace sack { namespace image {
 	void webgpu_image_set_surface_depth_format( WGPUTextureFormat fmt );
 	void webgpu_image_refresh_psi_palette( void );
+	void webgpu_image_set_world_camera( const float proj[16], const float view[16] );
 }}
+extern "C" int webgpu_render_dispatch_ray( const float origin[3], const float dir[3], uint32_t b );
 
 // ----- imglib-webgpu surface hooks ---------------------------------------
 // The imglib driver registers webgpu.image and provides a per-subimage
@@ -339,9 +341,6 @@ void GPUCanvasContext::getCurrentTexture( const FunctionCallbackInfo<Value>& arg
 	Local<Context> context = isolate->GetCurrentContext();
 	GPUCanvasContext* self = node::ObjectWrap::Unwrap<GPUCanvasContext>( getFCIHolder( args ) );
 
-	static int dumpTick = 0;
-	if ((++dumpTick % 600) == 0) wgpuLiveDump();   // ~once per 10s at 60fps
-
 	if( !self->surface_ || !self->configured_ ) {
 		isolate->ThrowException( Exception::Error( localStringExternal(
 			isolate, "getCurrentTexture: context is not configured" ) ) );
@@ -406,6 +405,67 @@ void GPUCanvasContext::refreshPSIPalette( const v8::FunctionCallbackInfo<v8::Val
 }
 
 
+// Read `n` numbers from a JS array-like (Array, Float32Array, three.js
+// Vector3 is NOT array-like -- pass .toArray() or [x,y,z]). FALSE if the
+// value isn't an object or is too short.
+static bool read_floats( v8::Isolate *isolate, v8::Local<v8::Value> v, float *out, int n ) {
+	if( !v->IsObject() ) return false;
+	v8::Local<v8::Context> context = isolate->GetCurrentContext();
+	v8::Local<v8::Object> o = v.As<v8::Object>();
+	for( int i = 0; i < n; i++ ) {
+		v8::Local<v8::Value> e;
+		if( !o->Get( context, (uint32_t)i ).ToLocal( &e ) || !e->IsNumber() )
+			return false;
+		out[i] = (float)e.As<v8::Number>()->Value();
+	}
+	return true;
+}
+
+
+// ---------- setWorldCamera ----------
+//
+// ctx.setWorldCamera( camera.projectionMatrix.elements,
+//                     camera.matrixWorldInverse.elements )
+// Call once per frame before rendering. Posed PSI panels (renderer.setPose)
+// are drawn through this camera, depth-tested against the scene, at the end
+// of the surface pass. setWorldCamera(null) stops drawing them.
+
+void GPUCanvasContext::setWorldCamera( const v8::FunctionCallbackInfo<v8::Value>& args ) {
+	Isolate* isolate = args.GetIsolate();
+	float proj[16], view[16];
+	if( args.Length() >= 2
+	    && read_floats( isolate, args[0], proj, 16 )
+	    && read_floats( isolate, args[1], view, 16 ) )
+		sack::image::webgpu_image_set_world_camera( proj, view );
+	else
+		sack::image::webgpu_image_set_world_camera( NULL, NULL );
+}
+
+
+// ---------- dispatchRay ----------
+//
+// ctx.dispatchRay( origin[3], direction[3], buttons ) -> bool
+// World-space ray (e.g. raycaster.ray.origin.toArray(), .direction.toArray())
+// into the posed panels; the nearest hit gets a PSI mouse event in window
+// pixels. buttons uses sack's MK_* bits. Returns true if a panel took it --
+// skip your own scene picking then.
+
+void GPUCanvasContext::dispatchRay( const v8::FunctionCallbackInfo<v8::Value>& args ) {
+	Isolate* isolate = args.GetIsolate();
+	float o[3], d[3];
+	if( args.Length() < 2 || !read_floats( isolate, args[0], o, 3 ) || !read_floats( isolate, args[1], d, 3 ) ) {
+		isolate->ThrowException( Exception::TypeError( localStringExternal(
+			isolate, "dispatchRay( origin[3], direction[3], buttons )" ) ) );
+		return;
+	}
+	uint32_t b = 0;
+	if( args.Length() >= 3 && args[2]->IsNumber() )
+		b = (uint32_t)args[2].As<v8::Number>()->Value();
+	int used = webgpu_render_dispatch_ray( o, d, b );
+	args.GetReturnValue().Set( used ? true : false );
+}
+
+
 // ---------- present ----------
 //
 // Browsers auto-present on the next requestAnimationFrame; for our native
@@ -441,6 +501,8 @@ void GPUCanvasContext::Init( Isolate* isolate, Local<Object> exports ) {
 	NODE_SET_PROTOTYPE_METHOD( tpl, "getCurrentTexture",     GPUCanvasContext::getCurrentTexture );
 	NODE_SET_PROTOTYPE_METHOD( tpl, "setSurfaceDepthFormat", GPUCanvasContext::setSurfaceDepthFormat );
 	NODE_SET_PROTOTYPE_METHOD( tpl, "refreshPSIPalette",     GPUCanvasContext::refreshPSIPalette );
+	NODE_SET_PROTOTYPE_METHOD( tpl, "setWorldCamera",        GPUCanvasContext::setWorldCamera );
+	NODE_SET_PROTOTYPE_METHOD( tpl, "dispatchRay",           GPUCanvasContext::dispatchRay );
 	NODE_SET_PROTOTYPE_METHOD( tpl, "present",               GPUCanvasContext::present );
 
 	Local<Function> ctor = tpl->GetFunction( context ).ToLocalChecked();

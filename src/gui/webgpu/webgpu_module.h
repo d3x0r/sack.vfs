@@ -201,6 +201,15 @@ public:
 	// Tag of the parent GPUCommandEncoder (opaque — only used for equality
 	// against the auto-present tracking). Set by beginRenderPass.
 	void*                 commandEncoderTag_ = NULL;
+	// Attachment facts recorded at beginRenderPass, so end() can tell the
+	// imglib driver what it may draw into this pass: color attachment 0's
+	// format / sample count / size, the depth-stencil format (Undefined = no
+	// depth), and whether attachment 0 is the canvas's swap-chain texture.
+	WGPUTextureFormat     colorFormat_    = WGPUTextureFormat_Undefined;
+	uint32_t              sampleCount_    = 1;
+	uint32_t              width_ = 0, height_ = 0;
+	WGPUTextureFormat     depthFormat_    = WGPUTextureFormat_Undefined;
+	bool                  targetsSurface_ = false;
 	GPURenderPassEncoder();  ~GPURenderPassEncoder();
 	static void Init( v8::Isolate*, v8::Local<v8::Object> );
 	static void New( const v8::FunctionCallbackInfo<v8::Value>& );

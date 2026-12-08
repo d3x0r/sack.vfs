@@ -127,6 +127,11 @@ static void GPUBuffer_destroy(const FunctionCallbackInfo<Value>& args);
 
 struct DawnPump {
 	uv_check_t check;
+	// A check handle runs only after poll returns, and nothing wakes poll when
+	// Dawn finishes work -- so a pending callback could wait seconds for some
+	// unrelated event. While async ops are in flight this timer bounds the
+	// poll timeout (its callback is empty; the check after it does the work).
+	uv_timer_t wake;
 	WGPUInstance instance;
 	int pendingAsync;   // refcount of in-flight Dawn callbacks
 };
@@ -195,13 +200,18 @@ static void DawnPumpCb( uv_check_t* check ) {
 // isolation need an external anchor — a sack.Renderer(), an open socket,
 // a setTimeout — to keep the loop running between async ops. The deviceTest
 // script's `sack.Renderer()` at the top serves exactly this purpose.
+static void DawnWakeCb( uv_timer_t* ) { }
 static void wgpu_async_begin( void ) {
-	if( g_dawnPump && ++g_dawnPump->pendingAsync == 1 )
+	if( g_dawnPump && ++g_dawnPump->pendingAsync == 1 ) {
 		uv_ref( (uv_handle_t*)&g_dawnPump->check );
+		uv_timer_start( &g_dawnPump->wake, DawnWakeCb, 1, 1 );
+	}
 }
 static void wgpu_async_end( void ) {
-	if( g_dawnPump && --g_dawnPump->pendingAsync == 0 )
+	if( g_dawnPump && --g_dawnPump->pendingAsync == 0 ) {
 		uv_unref( (uv_handle_t*)&g_dawnPump->check );
+		uv_timer_stop( &g_dawnPump->wake );
+	}
 }
 
 
@@ -1173,6 +1183,9 @@ static void GPUCommandEncoder_beginRenderPass( const FunctionCallbackInfo<Value>
 	// of the wgpuCommandEncoderBeginRenderPass call.
 	WGPURenderPassColorAttachment* arr = n
 		? new WGPURenderPassColorAttachment[ n ]() : NULL;
+	// Facts about attachment 0 / depth, handed to the pass wrapper below.
+	WGPUTexture color0Tex = NULL, depthTex = NULL;
+	bool targetsSurface = false;
 
 	for( uint32_t i = 0; i < n; i++ ) {
 		Local<Value> entryVal = attachments->Get( context, i ).ToLocalChecked();
@@ -1188,12 +1201,15 @@ static void GPUCommandEncoder_beginRenderPass( const FunctionCallbackInfo<Value>
 			GPUTextureView* w = node::ObjectWrap::Unwrap<GPUTextureView>(
 				viewVal.As<Object>() );
 			a.view = w->handle_;
+			if( i == 0 ) color0Tex = w->sourceTexture_;
 			// If this attachment targets the canvas's current swap-chain
 			// texture, mark this command encoder as the surface writer.
 			// queue.submit will auto-present when it sees a submit that
 			// contains this encoder's command buffer.
-			if( g_surfaceTexture && w->sourceTexture_ == g_surfaceTexture )
+			if( g_surfaceTexture && w->sourceTexture_ == g_surfaceTexture ) {
 				g_surfaceEncoder = (void*)self;
+				targetsSurface = true;
+			}
 		}
 
 		// resolveTarget (optional)
@@ -1269,6 +1285,7 @@ static void GPUCommandEncoder_beginRenderPass( const FunctionCallbackInfo<Value>
 			GPUTextureView* w = node::ObjectWrap::Unwrap<GPUTextureView>(
 				dsaViewVal.As<Object>() );
 			dsa_r->desc.view = w->handle_;
+			depthTex = w->sourceTexture_;
 		}
 		rpd.depthStencilAttachment = &dsa_r->desc;
 	}
@@ -1285,6 +1302,15 @@ static void GPUCommandEncoder_beginRenderPass( const FunctionCallbackInfo<Value>
 	GPURenderPassEncoder* _w = node::ObjectWrap::Unwrap<GPURenderPassEncoder>( _obj );
 	_w->handle_ = pass;
 	_w->commandEncoderTag_ = (void*)self;
+	_w->targetsSurface_    = targetsSurface;
+	if( color0Tex ) {
+		_w->colorFormat_ = wgpuTextureGetFormat( color0Tex );
+		_w->sampleCount_ = wgpuTextureGetSampleCount( color0Tex );
+		_w->width_       = wgpuTextureGetWidth( color0Tex );
+		_w->height_      = wgpuTextureGetHeight( color0Tex );
+	}
+	if( depthTex )
+		_w->depthFormat_ = wgpuTextureGetFormat( depthTex );
 	args.GetReturnValue().Set( _obj );
 }
 
@@ -1355,6 +1381,10 @@ static void GPURenderPassEncoder_drawIndexed( const FunctionCallbackInfo<Value>&
 // driver isn't linked in or no sack Image has been bound to a canvas.
 #if defined( INCLUDE_DAWN )
 extern "C" void webgpu_image_dispatch_surface_pass( WGPURenderPassEncoder pass );
+extern "C" void webgpu_image_dispatch_world_pass( WGPURenderPassEncoder pass,
+                                                  WGPUTextureFormat color, uint32_t samples,
+                                                  WGPUTextureFormat depth,
+                                                  uint32_t w, uint32_t h );
 #endif
 
 static void GPURenderPassEncoder_end( const FunctionCallbackInfo<Value>& args ) {
@@ -1363,13 +1393,26 @@ static void GPURenderPassEncoder_end( const FunctionCallbackInfo<Value>& args ) 
 	// chance to execute its retained PSI bundles into the same pass
 	// before we end it. Three.js's content has already been encoded by
 	// the JS caller; PSI overlay goes after.
-	if( g_surfaceEncoder
-	    && self->commandEncoderTag_ == g_surfaceEncoder ) {
+	if( self->targetsSurface_ ) {
 #if defined( INCLUDE_DAWN )
 		webgpu_image_dispatch_surface_pass( self->handle_ );
 #endif
 		g_surfacePassEnded = true;
 	}
+#if defined( INCLUDE_DAWN )
+	// A pass with depth whose color target is canvas-sized but isn't the
+	// canvas: three's scene pass when it renders offscreen (sRGB output /
+	// tone mapping) and only a copy pass reaches the canvas. World panels
+	// belong here -- this is where the scene's depth is. The driver takes
+	// the first such pass per frame; without one they fall back to the
+	// canvas pass.
+	else if( self->depthFormat_ != WGPUTextureFormat_Undefined
+	         && self->colorFormat_ != WGPUTextureFormat_Undefined ) {
+		webgpu_image_dispatch_world_pass( self->handle_, self->colorFormat_,
+		                                  self->sampleCount_, self->depthFormat_,
+		                                  self->width_, self->height_ );
+	}
+#endif
 	wgpuRenderPassEncoderEnd( self->handle_ );
 	wgpuRenderPassEncoderRelease( self->handle_ );
 	self->handle_ = NULL;
@@ -2503,6 +2546,8 @@ void InitWebGPU( Isolate* isolate, Local<Object> exports ) {
 	// one resolves. That keeps Node alive across awaits but lets it exit
 	// once all WebGPU work has settled.
 	uv_unref( (uv_handle_t*)&pump->check );
+	uv_timer_init( loop, &pump->wake );
+	uv_unref( (uv_handle_t*)&pump->wake );   // the check's ref keeps the loop alive
 	g_dawnPump = pump;
 
 	lprintf( "WebGPU initialized — sack.gpu available" );

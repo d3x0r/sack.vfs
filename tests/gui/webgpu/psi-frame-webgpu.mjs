@@ -19,9 +19,10 @@
 
 import "./shell/document.mjs"
 import { sack } from "@d3x0r/sack-gui"
+import { CellConsole } from "@d3x0r/sack-gui/cell-console"
 import * as THREE from 'three/webgpu';
 
-const canvas = document.createElement( "canvas", { width: 1280, height: 720 } );
+const canvas = document.createElement( "canvas", { width: 1920, height: 1080 } );
 const { ctx, device } = await canvas.configured;
 
 // ---- three.js scene ------------------------------------------------------
@@ -57,12 +58,40 @@ const light = new THREE.PointLight( 0xffffff, 4, 50 );
 light.position.set( 0, 0, 3 );
 scene.add( light );
 // Fixed reference so orbiting reads as the camera moving, not the cube turning.
-const grid = new THREE.GridHelper( 10, 10, 0x8888ff, 0x444466 );
-grid.position.y = -1.5;
-scene.add( grid );
+const grid_helper = new THREE.GridHelper( 10, 10, 0x8888ff, 0x444466 );
+grid_helper.position.y = -1.5;
+scene.add( grid_helper );
 scene.add( new THREE.AxesHelper( 2 ) );
 
 // ---- PSI frames (only after the canvas is configured: they need the surface)
+
+// A custom-shader op: one quad, our fragment code. Its uniform is rewritten
+// every frame (animate()) without the control repainting -- the bundle reads
+// the buffer each frame.
+const plasma = new sack.ImageShader( `
+struct U { time : f32, p0 : f32, p1 : f32, p2 : f32, };
+@group(2) @binding(0) var<uniform> u : U;
+fn shade( in : CustomIn ) -> vec4<f32> {
+	let p = in.uv * 6.0;
+	let t = u.time;
+	let v = 0.25 * ( sin( p.x + t ) + sin( p.y * 1.3 - t * 0.7 )
+	               + sin( ( p.x + p.y ) * 0.7 + t * 1.3 )
+	               + sin( length( p - vec2<f32>( 3.0 ) ) * 1.5 - t * 2.0 ) );
+	let a = 3.14159 * v;
+	return vec4<f32>( 0.5 + 0.5 * sin( a ), 0.5 + 0.5 * sin( a + 2.094 ),
+	                  0.5 + 0.5 * sin( a + 4.189 ), 1.0 );
+}`, { uniformSize: 16 } );
+const plasmaU = new Float32Array( 4 );
+sack.PSI.Registration( {
+	name: "plasma",
+	width: 100, height: 100,
+	border: 0,
+	create() { return true; },
+	draw( image ) {
+		image.drawShader( plasma, 0, 0, image.width, image.height );
+		return true;
+	},
+} );
 
 // 1. HUD frame.
 let hudClicks = 0;
@@ -73,7 +102,89 @@ hudButton.on( "click", () => {
 	hudLabel.text = "clicks: " + ( ++hudClicks );
 	console.log( "HUD button clicked", hudClicks );
 } );
+hud.Control( "plasma", 180, 10, 110, 70 );
 hud.show();
+
+const loadedFont = sack.Image.Font.load( "webgpu.font" )
+// The picked font goes to the console (1c): it re-maps its cells to a sheet
+// in the new font; onChange (below) resizes and repaints its control.
+sack.Image.Font.dialog( (font)=>{
+		console.log( "font dialog ->", font );
+		if( !font ) return;   // cancelled
+		font.save( "webgpu.font" );
+		con.setFont( font );
+	} );
+//sack.PSI.
+
+
+// 1b. Fixed-cell glyph sheet, shown through a grid shader: slots 0..159,
+// 16 per row, each cell read straight from the sheet texture. ASCII is
+// slots 32..126; the non-ASCII below land in 128.. as they're first used.
+const sheet = new sack.CellSheet();
+const extra = sheet.slots( "äöüß€£✓→←↑↓★☺日本語" );
+console.log( "cell sheet", sheet.cellWidth, "x", sheet.cellHeight, "cols", sheet.cols,
+             "rows", sheet.rows, "capacity", sheet.capacity, "used", sheet.used, "extra", extra );
+const grid = new sack.ImageShader( `
+struct U { cell : vec2<f32>, cols : f32, p0 : f32, };
+@group(2) @binding(0) var<uniform> u : U;
+@group(2) @binding(2) var sheet : texture_2d<f32>;
+fn shade( in : CustomIn ) -> vec4<f32> {
+	let g = in.uv * vec2<f32>( 16.0, 10.0 );
+	let cell = floor( g );
+	let f = g - cell;
+	let slot = u32( cell.y ) * 16u + u32( cell.x );
+	let cols = u32( u.cols );
+	let base = vec2<f32>( f32( slot % cols ), f32( slot / cols ) ) * u.cell;
+	let a = textureLoad( sheet, vec2<i32>( base + f * u.cell ), 0 ).a;
+	return mix( vec4<f32>( 0.05, 0.05, 0.12, 1.0 ), vec4<f32>( 1.0, 1.0, 0.6, 1.0 ), a );
+}`, { uniformSize: 16, sheet } );
+grid.writeUniform( new Float32Array( [ sheet.cellWidth, sheet.cellHeight, sheet.cols, 0 ] ) );
+sack.PSI.Registration( {
+	name: "sheet grid",
+	width: 100, height: 100,
+	border: 0,
+	create() { return true; },
+	draw( image ) {
+		image.drawShader( grid, 0, 0, image.width, image.height );
+		return true;
+	},
+} );
+const gridW = 16 * sheet.cellWidth, gridH = 10 * sheet.cellHeight;
+const sheetFrame = sack.PSI.Frame( "Cell sheet", 40, 180, gridW + 20, gridH + 50 );
+sheetFrame.Control( "sheet grid", 10, 10, gridW, gridH );
+sheetFrame.show();
+
+// 1c. Cell console: one shader quad over a storage buffer of cell words.
+// Text changes are buffer writes -- the control never repaints for them.
+const con = new CellConsole( { cols: 40, rows: 12, ...( loadedFont ? { font: loadedFont } : { sheet } ) } );
+con.write( "\x1b[1;33mCellConsole\x1b[0m  " + con.cols + "x" + con.rows + "\n" );
+con.write( "\x1b[32mgreen \x1b[31mred \x1b[34;47mblue-on-grey\x1b[0m\n" );
+con.write( "unicode: äöüß €£ ✓→←↑↓★☺\n" );
+for( let i = 0; i < 16; i++ ) con.put( 2 * i, 4, "  ", 0, i );       // palette 0..15
+con.fill( 0, 5, 40, 1, "─", 8 );
+con.y = 6; con.x = 0;
+sack.PSI.Registration( {
+	name: "cell console",
+	width: 100, height: 100,
+	border: 0,
+	create() { return true; },
+	draw( image ) { con.draw( image, 0, 0, image.width, image.height ); return true; },
+} );
+const conFrame = sack.PSI.Frame( "Console", 360, 40, con.width + 30, con.height + 50 );
+const conControl = conFrame.Control( "cell console", 10, 10, con.width, con.height );
+conFrame.show();
+// After a font change: the cell size may differ, and the control's recorded
+// draw still names the old shader -- resize, then repaint.
+con.onChange = () => {
+	conFrame.size = { width: con.width + 30, height: con.height + 50 };
+	conControl.size = { width: con.width, height: con.height };
+	conControl.redraw();
+};
+let ticks = 0;
+setInterval( () => {
+	con.write( `\x1b[${ 90 + ( ticks % 8 ) }mtick ${ ++ticks }\x1b[0m  ` );
+	if( ticks % 4 === 0 ) con.write( "\n" );   // scrolls once the bottom is reached
+}, 500 );
 
 // 2. World frame -- same PSI, then posed into 3-space.
 let worldClicks = 0;
@@ -86,6 +197,8 @@ worldButton.on( "click", () => {
 	worldLabel.text = "world clicks: " + ( ++worldClicks );
 	console.log( "WORLD button clicked", worldClicks );
 } );
+world.font = loadedFont;
+world.Control( "plasma", 180, 10, 130, 150 );
 world.show();
 
 const worldRenderer = world.renderer;
@@ -111,11 +224,12 @@ function placeCamera() {
 }
 placeCamera();
 canvas.on( "mouse", ( e ) => {
-	const nav = e.b & ( 2 | 4 );
+	// sack MK_ bits: left 0x01, right 0x02, middle 0x10.
+	const nav = e.b & ( 0x02 | 0x10 );
 	if( nav ) {
 		if( dragging ) {
 			const dx = e.x - lastX, dy = e.y - lastY;
-			if( e.b & 4 ) dist = Math.max( 1, dist + dy * 0.02 );
+			if( e.b & 0x10 ) dist = Math.max( 1, dist + dy * 0.02 );
 			else {
 				yaw -= dx * 0.005;
 				pitch = Math.max( -1.5, Math.min( 1.5, pitch + dy * 0.005 ) );
@@ -130,7 +244,8 @@ canvas.on( "mouse", ( e ) => {
 	raycaster.setFromCamera( ndc, camera );
 	const used = ctx.dispatchRay( raycaster.ray.origin.toArray(),
 	                              raycaster.ray.direction.toArray(), e.b );
-	if( e.b ) console.log( used ? "panel took" : "scene", e.x, e.y, e.b );
+	//if( e.b ) console.log( used ? "panel took" : "scene", e.x, e.y, e.b );
+	return used;
 } );
 
 // ---- frame loop ----------------------------------------------------------
@@ -140,11 +255,16 @@ function animate() {
 	timer.update();
 	const t = timer.getElapsed();
 
+	plasmaU[0] = t;
+	plasma.writeUniform( plasmaU );
+
 	cube.rotation.x += 0.01;
 	cube.rotation.y += 0.01;
 
 	// Swing the panel about the world Y axis through its top-left corner.
-	worldRenderer.setPose( panelPos, [ 0, Math.sin( t * 0.5 ) * 0.6, 0 ], SCALE );
+	// 4th arg: far limit -- middle-drag back past ~10 units and the panel
+	// stops drawing (and taking the mouse).
+	worldRenderer.setPose( panelPos, [ 0, Math.sin( t * 0.5 ) * 0.6, 0 ], SCALE, 10 );
 
 	// Hand the camera to the driver before rendering; the world pass draws
 	// at the end of three's pass.

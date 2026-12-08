@@ -47,6 +47,7 @@
 #include <image3d.h>
 #include <render.h>
 #include <render3d.h>
+#include <sqlgetoption.h>
 
 
 #undef New
@@ -54,6 +55,12 @@
 #undef Allocate
 
 #include "webgpu/webgpu.h"
+
+#include "pose.h"
+
+// WGSL `struct Draw { mvp : mat4x4<f32>, clip : vec4<f32> }` -- 20 floats.
+#define WEBGPU_DRAW_FLOATS       20
+#define WEBGPU_DRAW_UNIFORM_SIZE ( WEBGPU_DRAW_FLOATS * sizeof( float ) )
 
 IMAGE_NAMESPACE
 
@@ -90,10 +97,38 @@ struct webgpu_image_driver_state
 	WGPURenderPipeline pipe_textured_;
 	WGPURenderPipeline pipe_multi_;
 	WGPURenderPipeline pipe_normal_;
+	// World-panel variants: same shaders, depth-TESTED against the 3D scene
+	// (see make_depth_stencil_state). NULL when the surface has no depth
+	// attachment; the getters then return the HUD pipelines.
+	WGPURenderPipeline pipe_solid_w_;
+	WGPURenderPipeline pipe_textured_w_;
+	WGPURenderPipeline pipe_multi_w_;
+	WGPURenderPipeline pipe_normal_w_;
+
+	// World camera for posed panels, column-major, as three.js stores them:
+	// camera.projectionMatrix.elements and camera.matrixWorldInverse.elements.
+	// Set every frame from JS (ctx.setWorldCamera). Until it's set, posed
+	// panels aren't drawn.
+	float    world_proj_[16];
+	float    world_view_[16];
+	uint32_t world_camera_valid_;
+
+	// The pass world panels draw into, and the attachment state the world
+	// pipelines + bundles are built for. Normally three's scene pass: the
+	// canvas pass when three renders direct, an offscreen (often float, often
+	// MSAA) target when it renders sRGB / tone mapped. Undefined color =
+	// not seen yet: world pipelines follow the surface (color + depth, 1x).
+	WGPUTextureFormat world_color_format_;
+	WGPUTextureFormat world_depth_format_;
+	uint32_t          world_samples_;
+	uint32_t          world_linear_;        // float target: shaders emit linear
+	uint32_t          world_target_generation_;  // bumped on any change above
+	uint32_t          world_drawn_this_frame_;   // cleared at the canvas pass
 
 	WGPUBindGroupLayout bgl_globals_;        // group(0): palette + lighting uniforms
-	WGPUBindGroupLayout bgl_texture_;        // group(1): sampler + diffuse  (solid/textured/multi)
-	WGPUBindGroupLayout bgl_texture_normal_; // group(1): sampler + diffuse + normal (normal pipe)
+	WGPUBindGroupLayout bgl_draw_;           // group(1): per-image Draw uniform (mvp + clip)
+	WGPUBindGroupLayout bgl_texture_;        // group(2): sampler + diffuse  (textured/multi)
+	WGPUBindGroupLayout bgl_texture_normal_; // group(2): sampler + diffuse + normal (normal pipe)
 	WGPUSampler        sampler_linear_;
 	WGPUSampler        sampler_nearest_;
 
@@ -166,10 +201,11 @@ PIMAGE_INTERFACE webgpu_image_get_interface_for_reverse( void );
 PIMAGE_INTERFACE webgpu_image_get_cpu( void );
 
 // Pipeline lazy-creation. Returns NULL if the device isn't ready.
-WGPURenderPipeline webgpu_image_get_pipe_solid( void );
-WGPURenderPipeline webgpu_image_get_pipe_textured( void );
-WGPURenderPipeline webgpu_image_get_pipe_multi( void );
-WGPURenderPipeline webgpu_image_get_pipe_normal( void );
+// world != 0 selects the depth-tested world-panel variant.
+WGPURenderPipeline webgpu_image_get_pipe_solid   ( int world = 0 );
+WGPURenderPipeline webgpu_image_get_pipe_textured( int world = 0 );
+WGPURenderPipeline webgpu_image_get_pipe_multi   ( int world = 0 );
+WGPURenderPipeline webgpu_image_get_pipe_normal  ( int world = 0 );
 
 // Setters wired up by sack-side / JS-side code as appropriate.
 void webgpu_image_set_surface_format       ( WGPUTextureFormat fmt );
@@ -205,6 +241,13 @@ struct webgpu_per_image
 	WGPUTexture     src_texture_;
 	WGPUTextureView src_view_;
 	uint32_t        src_upload_generation_;
+	// Byte order of the pixels: the decoders follow the interface's
+	// bGLColorMode at the moment they run (1 = RGBA, 0 = sack-native BGRA),
+	// and JS loads turn it on while PSI's own loads may run with it off.
+	// Recorded at load by our loader wrappers; unknown is decided from the
+	// current mode at first upload.
+	int             src_order_;   // 0 unknown, 1 RGBA, 2 BGRA
+	WGPUTextureFormat src_format_;
 
 	// Optional normal map paired with this image. When present, BlotImage*
 	// sourcing this image routes through pipe_normal_. Set via
@@ -226,15 +269,44 @@ struct webgpu_per_image
 	uint32_t         bundle_atlas_generation_;
 	uint32_t         bundle_palette_generation_;
 	uint32_t         bundle_depth_generation_;
+	uint32_t         bundle_world_target_generation_;  // world bundles only
+	uint32_t         bundle_world_;           // pipeline variant the bundle was recorded with
+
+	// Set on the sub-image of a posed (world-space) virtual renderer. The
+	// HUD walk skips such an image and its children; the world pass draws
+	// it as a root with its own pose.
+	uint32_t         world_;
 
 	// Retained op-list snapshot — what the bundle was recorded from.
 	struct webgpu_op_list *ops_;
+
+	// Per-image Draw uniform (group 1): mvp + clip rect. The bundle binds
+	// draw_bg_ once at record time; the walker rewrites draw_buffer_'s
+	// contents when the image moves, so replay needs no re-record. Created
+	// once and never replaced for the life of the entry -- a bundle holds
+	// the bind group, so swapping it would silently strand the bundle.
+	WGPUBuffer    draw_buffer_;
+	WGPUBindGroup draw_bg_;
+	float         draw_last_[WEBGPU_DRAW_FLOATS];   // last values written
+	uint32_t      draw_written_;                    // draw_last_ is valid
 
 	// Set after a bundle record. The next draw op on this subimage
 	// resets the op-list before appending — that's how we model PSI's
 	// "smudged control redraws itself fresh" semantics without needing
 	// PSI to explicitly clear anything.
 	uint32_t needs_reset_;
+};
+// Holds an image's bundle_lock_ for a scope. PSI draws from whatever thread
+// its event arrived on (HUD mouse comes from the window thread) while the
+// frame walker records on the JS thread; every op-list append and every
+// record must hold this, or the record reads a list that grows / reallocs
+// under it. Not recursive.
+struct webgpu_pi_lock {
+	uint32_t *p;
+	webgpu_pi_lock( struct webgpu_per_image *pi ) : p( &pi->bundle_lock_ ) {
+		while( LockedExchange( p, 1 ) ) Relinquish();
+	}
+	~webgpu_pi_lock() { *p = 0; }
 };
 struct webgpu_op_list;  // opaque — defined in bundle.cc
 
@@ -285,6 +357,65 @@ void webgpu_op_list_multi_quad( struct webgpu_op_list *ops,
                                  uint32_t shadeR, uint32_t shadeG, uint32_t shadeB,
                                  Image source );
 
+// ----------------------------------------------------------------------
+// Custom-shader ops (driver_pipelines.cc). A caller-supplied WGSL fragment
+// stage over a quad; the driver supplies the vertex stage, the per-image
+// Draw uniform (mvp + clip), LINEAR_OUT and premultiplied output. The user
+// code defines
+//     fn shade( in : CustomIn ) -> vec4<f32>     // straight (not premul) rgba
+// with CustomIn { clip_pos, uv (0..1 over the quad), local (image pixels) },
+// and may declare
+//     @group(2) @binding(0) var<uniform>       u     : <its struct>;   (uniform_size > 0)
+//     @group(2) @binding(1) var<storage, read> cells : <its type>;     (storage_size > 0)
+// Buffers live in the shader object; writing them needs no bundle re-record
+// (the bundle captures the bind group, not the contents) -- animation and
+// content updates are just writes. Reference counted: op lists hold one
+// per batch.
+// ----------------------------------------------------------------------
+struct webgpu_custom_shader;
+// NULL on failure; for a WGSL error, `err` gets "line:col: message" lines
+// (line numbers in the caller's code). err may be NULL.
+// `sheet` (optional): a fixed-cell glyph sheet, bound as
+//     @group(2) @binding(2) var sheet      : texture_2d<f32>;
+//     @group(2) @binding(3) var sheet_samp : sampler;          (nearest)
+// The shader holds a reference to it.
+struct webgpu_cell_sheet;
+struct webgpu_custom_shader *webgpu_custom_shader_create( const char *wgsl,
+                                                          uint32_t uniform_size,
+                                                          uint32_t storage_size,
+                                                          struct webgpu_cell_sheet *sheet,
+                                                          char *err, size_t errlen );
+
+// ----------------------------------------------------------------------
+// Fixed-cell glyph sheet (cell_sheet.cc). Every glyph in a cell of one
+// size; slot N is at ( N % cols, N / cols ) * cell. Slots 0..127 = ASCII.
+// Other code points get a slot on first use (rendered + uploaded then).
+// Capacity fixed at creation (<= 8192x8192 texels); full -> '?'.
+// ----------------------------------------------------------------------
+struct webgpu_cell_sheet *webgpu_cell_sheet_create( SFTFont font, uint32_t capacity );
+void     webgpu_cell_sheet_addref ( struct webgpu_cell_sheet *s );
+void     webgpu_cell_sheet_release( struct webgpu_cell_sheet *s );
+uint32_t webgpu_cell_sheet_slot   ( struct webgpu_cell_sheet *s, uint32_t rune );
+void     webgpu_cell_sheet_info   ( struct webgpu_cell_sheet *s, uint32_t *cell_w, uint32_t *cell_h,
+                                    uint32_t *cols, uint32_t *rows, uint32_t *capacity, uint32_t *used );
+WGPUTextureView webgpu_cell_sheet_view ( struct webgpu_cell_sheet *s );
+Image           webgpu_cell_sheet_image( struct webgpu_cell_sheet *s );   // the CPU copy
+void webgpu_custom_shader_addref ( struct webgpu_custom_shader *s );
+void webgpu_custom_shader_release( struct webgpu_custom_shader *s );
+void webgpu_custom_shader_write_uniform( struct webgpu_custom_shader *s, uint32_t offset,
+                                         const void *data, size_t len );
+void webgpu_custom_shader_write_storage( struct webgpu_custom_shader *s, uint32_t offset,
+                                         const void *data, size_t len );
+WGPURenderPipeline webgpu_custom_shader_pipeline  ( struct webgpu_custom_shader *s, int world );
+WGPUBindGroup      webgpu_custom_shader_bind_group( struct webgpu_custom_shader *s );
+void webgpu_op_list_custom_quad( struct webgpu_op_list *ops,
+                                 const float verts[4][2],
+                                 struct webgpu_custom_shader *shader );
+// Draw one onto an image (pixels, image-local). Part of that image's repaint
+// like any other draw op -- call it from the image's draw/redraw.
+void webgpu_image_draw_custom( Image dest, int32_t x, int32_t y, uint32_t w, uint32_t h,
+                               struct webgpu_custom_shader *shader );
+
 // Normal-mapped textured quad — same vertex format as textured. The
 // source's previously bound normal-map (via webgpu_image_set_normal_map)
 // is picked up at encode time when the normal-pipeline bind group is built.
@@ -296,17 +427,23 @@ void webgpu_op_list_normal_quad( struct webgpu_op_list *ops,
 
 // Encode the op-list into a new WGPURenderBundle. Returns NULL if no ops
 // to encode (or device not yet ready). The caller owns the returned bundle
-// and must wgpuRenderBundleRelease when done. Resets the op-list as a
-// side effect — caller should not retain it.
+// and must wgpuRenderBundleRelease when done. The op-list is left intact as
+// the bundle's retained source (see needs_reset_).
 //
 // `color_format` should match the target attachment so the bundle is
 // compatible with the executing pass.
 WGPURenderBundle webgpu_op_list_record( struct webgpu_op_list *ops,
-                                         WGPUTextureFormat color_format );
+                                         WGPUTextureFormat color_format,
+                                         WGPUBindGroup draw_bg,
+                                         int world );
 
 // Allocate-on-demand for an image's per-image state.
 struct webgpu_per_image *webgpu_per_image_get( Image img );
-void webgpu_per_image_release( Image img );
+// Lookup only -- NULL if the image has no entry. For hot paths that must
+// not create entries for every image they visit.
+struct webgpu_per_image *webgpu_per_image_find( Image img );
+void webgpu_per_image_release( Image img );          // any thread: unlinks, defers GPU frees
+void webgpu_per_image_drain_releases( void );        // render thread: frees deferred entries
 
 // Hook the frame walker calls to compose dirty subimages back into a bundle.
 void webgpu_image_mark_dirty( Image img );
@@ -319,6 +456,27 @@ void webgpu_image_execute_into_pass( WGPURenderPassEncoder pass, Image root );
 // is void* so the canvas binding TU doesn't have to pull sack imglib
 // headers (Image == struct ImageFile_tag *).
 void webgpu_image_set_surface_root( void *root );
+
+// World pass. set_world_camera takes three.js-layout column-major matrices.
+// draw_posed walks `img` as the root of a panel placed by `pose`, through
+// the world camera, with the depth-tested pipelines. world_camera_pos
+// recovers the camera position from the view matrix (for sorting).
+void    webgpu_image_set_world_camera( const float proj[16], const float view[16] );
+LOGICAL webgpu_image_world_camera_pos( float out[3] );
+void    webgpu_image_draw_posed( WGPURenderPassEncoder pass, Image img,
+                                 const struct webgpu_pose *pose );
+
+// Implemented in render_ops.cc: draws every posed virtual renderer,
+// back-to-front. Called by the surface-pass dispatcher before the HUD.
+void webgpu_render_draw_world( WGPURenderPassEncoder pass );
+// HUD panel surfaces in draw order (bottom of the stack first); render_ops.cc.
+extern "C" int webgpu_render_hud_panels( Image *out, int max );
+// Attachment state world panels are drawn with (driver_pipelines.cc).
+void webgpu_image_world_target( WGPUTextureFormat *color, WGPUTextureFormat *depth,
+                                uint32_t *samples, int *linear );
+// Implemented in render_ops.cc: runs the redraw callbacks PSI requested
+// via Redraw() since the last pass. Called at the start of each surface pass.
+void webgpu_render_run_pending_redraws( void );
 
 IMAGE_NAMESPACE_END
 

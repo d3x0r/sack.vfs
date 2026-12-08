@@ -16,6 +16,12 @@ public:
 	// rather than the global default — i.e. whether JS-side surface.fill()
 	// etc. record into render bundles or mutate the CPU pixmap.
 	int has_webgpu_context;
+	// Per-object render interface override, like ImageObject::pii. NULL →
+	// the global g.pdi (OS windows). Set to webgpu.render when this object
+	// wraps a webgpu.render virtual renderer -- e.g. a PSI frame's
+	// renderer from frame.renderer -- whose PRENDERER is not an OS window
+	// and must never reach the OS interface. See RINTF/RCALL in the .cc.
+	struct render_interface_tag *pri;
 	Persistent<Object> surface; // used to pass to draw callback
 	Persistent<Object> this_;
 
@@ -49,6 +55,7 @@ public:
 	static void off(const FunctionCallbackInfo<Value>& args);
 	static void getContext(const FunctionCallbackInfo<Value>& args);
 	static void getImage( const FunctionCallbackInfo<Value>& args );
+	static void setPose( const FunctionCallbackInfo<Value>& args );
 	static void getDisplay( const FunctionCallbackInfo<Value>& args );
 	static void is3D( const FunctionCallbackInfo<Value>& args );
 	static void lockMouse(const FunctionCallbackInfo<Value>& args);

@@ -8,8 +8,12 @@
 	
 	set( MY_INSTALL_DIR "${CMAKE_BINARY_DIR}/${CMAKE_BUILD_TYPE}" ) 
 
-	include_directories( ${MY_INSTALL_DIR}/include )
-	LINK_DIRECTORIES( ${MY_INSTALL_DIR}/lib )
+	# Search paths per config, not ${CMAKE_BUILD_TYPE}: under Visual Studio that
+	# is fixed at configure time (e.g. Release), so every config searched
+	# build/Release/lib FIRST and RelWithDebInfo linked the Release bag++.lib
+	# -- built without _DEBUG_INFO, so its DBG_PASS signatures don't match.
+	include_directories( ${CMAKE_BINARY_DIR}/$<CONFIG>/include )
+	LINK_DIRECTORIES( ${CMAKE_BINARY_DIR}/$<CONFIG>/lib )
 
 
 if(WIN32)
