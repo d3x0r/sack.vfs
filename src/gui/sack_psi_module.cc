@@ -26,8 +26,21 @@ static struct psiLocal {
 	int bindingDataId;
 	int first_initialized;
 	class constructorSet* c; // some constructor set...
+	// The image interface PSI itself draws through ("psi.image", aliased to
+	// webgpu.image or image). Control surfaces handed to JS must use the same
+	// one, or JS draws CPU pixels into a GPU surface. Resolved at first use,
+	// by which point PSI has resolved it too.
+	PIMAGE_INTERFACE pii;
 
 } psiLocal;
+
+static PIMAGE_INTERFACE psiImageInterface( void ) {
+	if( !psiLocal.pii ) {
+		psiLocal.pii = (PIMAGE_INTERFACE)GetInterface( "psi.image" );
+		if( !psiLocal.pii ) psiLocal.pii = g.pii ? g.pii : ( g.pii = GetImageInterface() );
+	}
+	return psiLocal.pii;
+}
 
 
 void psiSetExtraInitConstructors( class constructorSet* c ) {
@@ -186,6 +199,8 @@ static void dispatchEvent( 	v8::Isolate* isolate
 		if( evt->control ) {
 			if( !evt->control->image ) {
 				evt->control->image = ImageObject::MakeNewImage( isolate, GetControlSurface( evt->control->control ), TRUE );
+				// Draw through PSI's own interface (see psiImageInterface).
+				evt->control->image->pii = psiImageInterface();
 			}
 			{
 				Local<Value> argv[1] = { evt->control->image->_this.Get( isolate ) };
@@ -202,7 +217,21 @@ static void dispatchEvent( 	v8::Isolate* isolate
 	}
 	case Event_Control_Key: {
 		Local<Object> jsEvent = Object::New( isolate );
-		jsEvent->Set( context, localStringExternal( isolate, "key" ), Integer::New( isolate, evt->data.key.code ) );
+		uint32_t k = evt->data.key.code;
+		jsEvent->Set( context, localStringExternal( isolate, "key" ), Integer::NewFromUnsigned( isolate, k ) );
+		// Decoded: code = KEY_CODE (the KEY_* constant), pressed = down
+		// (false = release), shift/ctrl/alt, and text = what the key types
+		// (from the OS keyboard state; absent for keys that type nothing).
+		jsEvent->Set( context, localStringExternal( isolate, "code" ), Integer::New( isolate, KEY_CODE( k ) ) );
+		jsEvent->Set( context, localStringExternal( isolate, "pressed" ), Boolean::New( isolate, IsKeyPressed( k ) != 0 ) );
+		jsEvent->Set( context, localStringExternal( isolate, "shift" ), Boolean::New( isolate, ( KEY_MOD( k ) & KEY_MOD_SHIFT ) != 0 ) );
+		jsEvent->Set( context, localStringExternal( isolate, "ctrl" ), Boolean::New( isolate, ( KEY_MOD( k ) & KEY_MOD_CTRL ) != 0 ) );
+		jsEvent->Set( context, localStringExternal( isolate, "alt" ), Boolean::New( isolate, ( KEY_MOD( k ) & KEY_MOD_ALT ) != 0 ) );
+		{
+			const TEXTCHAR *t = IsKeyPressed( k ) ? GetKeyText( k ) : NULL;
+			if( t && t[0] )
+				jsEvent->Set( context, localStringExternal( isolate, "text" ), String::NewFromUtf8( isolate, t ).ToLocalChecked() );
+		}
 		{
 			Local<Value> argv[1] = { jsEvent };
 			cb = Local<Function>::New( isolate, evt->control->registration->cbKeyEvent );
@@ -685,6 +714,7 @@ void ControlObject::sigint( Isolate *isolate ) {
 void ControlObject::Init( Local<Object> _exports ) {
 	psiLocal.bindingDataId = PSI_AddBindingData( "Node" );
 
+	// PSI checks for a psi.image and psi.render aliased interface before the default interface this is checking for.
 
 		Isolate* isolate = Isolate::GetCurrent();
 		class constructorSet* c = getConstructors( isolate );
@@ -713,37 +743,24 @@ void ControlObject::Init( Local<Object> _exports ) {
 
 		// get the current interfaces, and set PSI to them.
 		// (this will be delayed until require())
-			// and is generally redundant.
+		// and is generally redundant.
+		// g.pdi / g.pii are the binding's defaults (OS windows, plain images);
+		// PSI's own image interface is psiImageInterface(), resolved lazily.
 		if( !g.pii ) g.pii = GetImageInterface();
-		g.pdi = GetDisplayInterface();
-		{
-			// PSI may use different interfaces than the rest of sack-gui. The
-			// host window (sack_render_module) must stay on the OS render
-			// interface in g.pdi, so aliasing 'render' in interface.conf can't
-			// be used to put PSI frames on the webgpu surface -- that would
-			// make the host window virtual too. These options name PSI's own:
-			//   SACK/PSI/Render Interface = webgpu.render
-			//   SACK/PSI/Image Interface  = webgpu.image
-			// Empty (the default) keeps the display defaults. Set them (e.g.
-			// sack.DB so()) before sack-gui loads; read once, here.
-			TEXTCHAR name[128];
-			PRENDER_INTERFACE psi_pdi = g.pdi;
-			PIMAGE_INTERFACE  psi_pii = g.pii;
-			if( SACK_GetProfileString( NULL, "SACK/PSI/Render Interface", "", name, sizeof( name ) ) && name[0] ) {
-				PRENDER_INTERFACE pdi = (PRENDER_INTERFACE)GetInterface( name );
-				if( pdi ) psi_pdi = pdi;
-				else lprintf( "SACK/PSI/Render Interface: '%s' is not registered; PSI keeps the default", name );
-			}
-			if( SACK_GetProfileString( NULL, "SACK/PSI/Image Interface", "", name, sizeof( name ) ) && name[0] ) {
-				PIMAGE_INTERFACE pii = (PIMAGE_INTERFACE)GetInterface( name );
-				if( pii ) psi_pii = pii;
-				else lprintf( "SACK/PSI/Image Interface: '%s' is not registered; PSI keeps the default", name );
-			}
-			SetControlImageInterface( psi_pii );
-			SetControlInterface( psi_pdi );
-		}
+		if( !g.pdi ) g.pdi = GetDisplayInterface();
 
 		_exports->Set( context, localStringExternal( isolate, "PSI" ), exports );
+		{
+			// sack.PSI.keys: the platform's KEY_* codes, to compare with a key
+			// event's `code`. They differ by platform, so never hardcode them.
+			Local<Object> keys = Object::New( isolate );
+#define K(n) keys->Set( context, localStringExternal( isolate, #n ), Integer::New( isolate, KEY_##n ) )
+			K(LEFT); K(RIGHT); K(UP); K(DOWN); K(HOME); K(END); K(PGUP); K(PGDN);
+			K(INSERT); K(DELETE); K(BACKSPACE); K(TAB); K(ENTER); K(ESCAPE);
+			K(F1); K(F2); K(F3); K(F4); K(F5); K(F6); K(F7); K(F8); K(F9); K(F10); K(F11); K(F12);
+#undef K
+			exports->Set( context, localStringExternal( isolate, "keys" ), keys );
+		}
 		// Prepare constructor template
 		psiTemplate = FunctionTemplate::New( isolate, New );
 		c->ControlObject_frameTemplate.Reset( isolate, psiTemplate );

@@ -13,6 +13,9 @@ extern "C" int webgpu_render_dispatch_key( uint32_t key );
 
 extern "C" int webgpu_render_is_virtual( void *r );
 
+static uintptr_t CPROC doMouse( uintptr_t psv, int32_t x, int32_t y, uint32_t b );
+static int CPROC doKey( uintptr_t psv, uint32_t key );
+
 struct render_private_data {
 	PLIST renderers;
 	PIMAGE_INTERFACE pri_gpu_image;
@@ -1014,6 +1017,13 @@ void RenderObject::getContext( const FunctionCallbackInfo<Value>& args ) {
 		// drop any previously-built surface ImageObject so the next draw
 		// callback rebuilds it with the per-object pii override.
 		r->has_webgpu_context = 1;
+		// PSI panels on this surface get their input through doMouse/doKey
+		// (webgpu_render_dispatch_*). Those were only hooked when JS listened
+		// for mouse/key on the host, so a page with no key listener never
+		// delivered a key to any panel. Hook both now; with no JS listener
+		// they pass unclaimed events on as before.
+		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
+		RCALL( r, SetKeyboardHandler, ( r->r, doKey, (uintptr_t)r ) );
 		Image display = RGetDisplayImage( r );
 		if( display ) {
 			display->flags |=  IF_FLAG_FINAL_RENDER;

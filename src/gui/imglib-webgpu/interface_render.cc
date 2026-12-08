@@ -54,6 +54,36 @@ extern void      CPROC wgpu_Redraw                 ( PRENDERER );
 static RENDER_INTERFACE WebgpuRenderInterface;
 static int install_done = 0;
 
+// Keys come from the OS window the canvas lives in, so key text and key
+// state are the OS render interface's. Without these PSI's GetKeyText /
+// IsKeyDown macros quietly evaluate to 0 (REND_PROC_ALIAS on a NULL slot):
+// every key reached the focused control and no edit ever got a character.
+// A NULL display makes the OS side use its global keyboard state, which is
+// what our panels (not OS windows) need.
+static PRENDER_INTERFACE os_render( void )
+{
+	static PRENDER_INTERFACE os;
+	if( !os ) os = (PRENDER_INTERFACE)GetInterface( "render" );
+	return ( os && os != &WebgpuRenderInterface ) ? os : NULL;
+}
+static const TEXTCHAR * CPROC wgpu_GetKeyText( int key )
+{
+	PRENDER_INTERFACE os = os_render();
+	return ( os && os->_GetKeyText ) ? os->_GetKeyText( key ) : NULL;
+}
+static uint32_t CPROC wgpu_IsKeyDown( PRENDERER r, int key )
+{
+	(void)r;
+	PRENDER_INTERFACE os = os_render();
+	return ( os && os->_IsKeyDown ) ? os->_IsKeyDown( NULL, key ) : 0;
+}
+static uint32_t CPROC wgpu_KeyDown( PRENDERER r, int key )
+{
+	(void)r;
+	PRENDER_INTERFACE os = os_render();
+	return ( os && os->_KeyDown ) ? os->_KeyDown( NULL, key ) : 0;
+}
+
 static void install_overrides( void )
 {
 	if( install_done )
@@ -86,6 +116,9 @@ static void install_overrides( void )
 	WebgpuRenderInterface._GetDisplaySize          = wgpu_GetDisplaySize;
 	WebgpuRenderInterface._MarkDisplayUpdated      = wgpu_MarkDisplayUpdated;
 	WebgpuRenderInterface._Redraw                  = wgpu_Redraw;
+	WebgpuRenderInterface._GetKeyText              = wgpu_GetKeyText;
+	WebgpuRenderInterface._IsKeyDown               = wgpu_IsKeyDown;
+	WebgpuRenderInterface._KeyDown                 = wgpu_KeyDown;
 
 	install_done = 1;
 }

@@ -20,6 +20,7 @@
 import "./shell/document.mjs"
 import { sack } from "@d3x0r/sack-gui"
 import { CellConsole } from "@d3x0r/sack-gui/cell-console"
+import { TextScreen } from "@d3x0r/sack-gui/tui"
 import * as THREE from 'three/webgpu';
 
 const canvas = document.createElement( "canvas", { width: 1920, height: 1080 } );
@@ -156,19 +157,62 @@ sheetFrame.show();
 
 // 1c. Cell console: one shader quad over a storage buffer of cell words.
 // Text changes are buffer writes -- the control never repaints for them.
-const con = new CellConsole( { cols: 40, rows: 12, ...( loadedFont ? { font: loadedFont } : { sheet } ) } );
-con.write( "\x1b[1;33mCellConsole\x1b[0m  " + con.cols + "x" + con.rows + "\n" );
-con.write( "\x1b[32mgreen \x1b[31mred \x1b[34;47mblue-on-grey\x1b[0m\n" );
-con.write( "unicode: äöüß €£ ✓→←↑↓★☺\n" );
-for( let i = 0; i < 16; i++ ) con.put( 2 * i, 4, "  ", 0, i );       // palette 0..15
-con.fill( 0, 5, 40, 1, "─", 8 );
-con.y = 6; con.x = 0;
+// The console hosts a TUI screen: text windows with borders, titles,
+// shadows, scrollback, z-order, mouse (drag a window by its top edge) and
+// keys to the selected window.
+const con = new CellConsole( { cols: 60, rows: 20, ...( loadedFont ? { font: loadedFont } : { sheet } ) } );
+const screen = new TextScreen( con, { fill: "░", fillFg: 1, fillBg: 0 } );
+const K = sack.PSI.keys;
+con.setFont( loadedFont );
+
+// Log: 200 lines of scrollback behind a 8-line view; PgUp/PgDn/arrows scroll it.
+const log = screen.open( { x: 1, y: 1, width: 36, height: 10, dataHeight: 200, title: "log",
+                           border: true, shadow: true, fg: 7, bg: 1, cursor: false } );
+log.write( "\x1b[1;33mTUI\x1b[0;37;44m on CellConsole " + con.cols + "x" + con.rows + "\n" );
+log.write( "\x1b[32mgreen \x1b[31mred \x1b[30;47mblack-on-grey\x1b[37;44m\n" );
+log.write( "unicode: äöüß €£ ✓→←↑↓★☺\n" );
+log.onKey = ( e ) => {
+	if( e.code === K.PGUP ) log.pageUp();
+	else if( e.code === K.PGDN ) log.pageDown();
+	else if( e.code === K.UP ) log.scrollUp();
+	else if( e.code === K.DOWN ) log.scrollDown();
+	else return false;
+};
+log.onMouse = ( x, y, b ) => { if( b & 1 ) log.writeln( `\x1b[36mclick at ${ x },${ y }\x1b[37m` ); };
+
+// Input: a line editor; Enter sends the line to the log.
+const input = screen.open( { x: 20, y: 12, width: 38, height: 5, title: "type here",
+                             border: "double", shadow: true, fg: 15, bg: 6, borderFg: 14 } );
+let line = "";
+input.write( "> " );
+input.onKey = ( e ) => {
+	if( e.code === K.ENTER ) {
+		log.writeln( "\x1b[1;37m" + line + "\x1b[0;37;44m" );
+		line = ""; input.write( "\n> " );
+	} else if( e.code === K.BACKSPACE ) {
+		if( line.length ) { line = [ ...line ].slice( 0, -1 ).join( "" ); input.write( "\b \b" ); }
+	} else if( e.code === K.ESCAPE ) input.sendToBack();
+	else if( e.text && e.text >= " " ) { line += e.text; input.write( e.text ); }
+	else return false;
+};
+
+// A small one to show icons: click its title to drag, F2 iconifies it.
+const note = screen.open( { x: 40, y: 2, width: 18, height: 6, title: "note", border: true, fg: 0, bg: 7, borderBg: 7, borderFg: 0 } );
+note.write( "Drag by the top\nedge. Esc sends\n'type here' back.\nF2: icon this." );
+note.onKey = ( e ) => { if( e.code === K.F2 ) note.icon(); else return false; };
+
 sack.PSI.Registration( {
 	name: "cell console",
 	width: 100, height: 100,
 	border: 0,
 	create() { return true; },
 	draw( image ) { con.draw( image, 0, 0, image.width, image.height ); return true; },
+	// Control-local pixels -> cells (0,0 = upper left), routed to windows.
+	mouse( e ) { screen.mouse( e ); return true; },
+	key( e ) {
+		if( process.env.KEY_DEBUG ) console.log( "console key", e, "selected:", screen.selected?.title );
+		return screen.key( e ) ? 1 : 0;
+	},
 } );
 const conFrame = sack.PSI.Frame( "Console", 360, 40, con.width + 30, con.height + 50 );
 const conControl = conFrame.Control( "cell console", 10, 10, con.width, con.height );
@@ -182,9 +226,9 @@ con.onChange = () => {
 };
 let ticks = 0;
 setInterval( () => {
-	con.write( `\x1b[${ 90 + ( ticks % 8 ) }mtick ${ ++ticks }\x1b[0m  ` );
-	if( ticks % 4 === 0 ) con.write( "\n" );   // scrolls once the bottom is reached
-}, 500 );
+	log.write( `\x1b[${ 90 + ( ticks % 8 ) }mtick ${ ++ticks }\x1b[37m  ` );
+	if( ticks % 4 === 0 ) log.write( "\n" );   // scrolls once the bottom of the plane is reached
+}, 2000 );
 
 // 2. World frame -- same PSI, then posed into 3-space.
 let worldClicks = 0;

@@ -39,6 +39,9 @@
     "./cell-console": {
       "import": "./apps/cell-console/cell-console.mjs"
     },
+    "./tui": {
+      "import": "./apps/cell-console/tui.mjs"
+    },
     "./object-storage": {
       "default": "./apps/object-storage/object-storage.mjs"
     },
