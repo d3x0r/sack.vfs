@@ -293,8 +293,8 @@ static void draw_image_recursive( WGPURenderPassEncoder pass, Image img,
 {
 	if( !img )
 		return;
-	if( img->flags & IF_FLAG_HIDDEN )
-		return;
+	if( img->flags & ( IF_FLAG_HIDDEN | IF_FLAG_FREE ) )
+		return;   // FREE: unmade, waiting on its sub-images to go
 	if( !world ) {
 		struct webgpu_per_image *wpi = webgpu_per_image_find( img );
 		if( wpi && wpi->world_ )

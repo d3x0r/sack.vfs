@@ -235,6 +235,10 @@ void CPROC wgpu_CloseDisplay( PRENDERER r )
 	// wgpu_UnmakeImageFileEx which cleans the GPU per-image side-table
 	// entry.
 	if( v->surface ) {
+		// An image with sub-images still alive is only marked IF_FLAG_FREE and
+		// stays linked under the root until its last child goes; hide it so
+		// the walker stops drawing the closed frame meanwhile.
+		v->surface->flags |= IF_FLAG_HIDDEN;
 		PIMAGE_INTERFACE pii = webgpu_image_get_cpu();
 		if( pii && pii->_UnmakeImageFileEx )
 			pii->_UnmakeImageFileEx( v->surface DBG_SRC );
