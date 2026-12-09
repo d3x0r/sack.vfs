@@ -742,7 +742,18 @@ IMAGE_NAMESPACE_END
 // the JS thread delivers it at the start of the next pass
 // (webgpu_render_run_pending_redraws).
 // ----------------------------------------------------------------------
-struct queued_input { uint8_t key; int32_t x, y; uint32_t b; };
+struct queued_input { uint8_t key; int32_t x, y; uint32_t b; char text[16]; };
+
+// Key text is read on the window thread when the key arrives (it depends on
+// live keyboard state: shift, dead keys, layout) and handed back through
+// GetKeyText while that key is being delivered on the JS thread.
+extern "C" const TEXTCHAR *webgpu_os_key_text( int key );
+static uint32_t    g_delivering_key;
+static const char *g_delivering_text;
+extern "C" const char *webgpu_render_delivering_key_text( int key )
+{
+	return ( g_delivering_text && (uint32_t)key == g_delivering_key ) ? g_delivering_text : NULL;
+}
 #define INPUT_QUEUE_SIZE 256
 static struct queued_input g_inq[INPUT_QUEUE_SIZE];
 static uint32_t g_inq_head, g_inq_tail;   // head = next write, tail = next read
@@ -787,7 +798,11 @@ static void drain_input( void )
 		e = g_inq[g_inq_tail];
 		g_inq_tail = ( g_inq_tail + 1 ) % INPUT_QUEUE_SIZE;
 		g_inq_lock = 0;
-		if( e.key ) deliver_key( e.b );
+		if( e.key ) {
+			g_delivering_key = e.b; g_delivering_text = e.text;
+			deliver_key( e.b );
+			g_delivering_text = NULL;
+		}
 		else        deliver_mouse( e.x, e.y, e.b );
 	}
 }
@@ -807,10 +822,22 @@ extern "C" int webgpu_render_dispatch_mouse( int32_t x, int32_t y, uint32_t b )
 		hit = 1;
 		break;
 	}
-	struct queued_input e = { 0, x, y, b };
+	struct queued_input e = { 0, x, y, b, {0} };
 	// Misses are queued too: a press outside every panel moves focus off.
 	inq_push( e );
 	return hit;
+}
+
+// Window thread: the host window lost OS focus. The OS drops its button state
+// then without sending a release, and with a transparent host the next events
+// may never come (the cursor is over nothing), so a held capture or a PSI drag
+// would outlive the release. Queue a no-buttons event at the last position:
+// it goes through the same path as a real release and clears all of it.
+extern "C" void webgpu_render_release_mouse( void )
+{
+	using namespace sack::image;
+	struct queued_input e = { 0, g_last_mouse_x, g_last_mouse_y, 0, {0} };
+	inq_push( e );
 }
 
 // Window thread. Consumed = a panel has keyboard focus.
@@ -820,7 +847,9 @@ extern "C" int webgpu_render_dispatch_key( uint32_t key )
 	struct webgpu_virtual_renderer *v = g_focus;
 	if( !v || !v->valid || !v->visible || !v->key_cb )
 		return 0;
-	struct queued_input e = { 1, 0, 0, key };
+	struct queued_input e = { 1, 0, 0, key, {0} };
+	const TEXTCHAR *t = webgpu_os_key_text( (int)key );
+	if( t ) StrCpyEx( e.text, t, sizeof( e.text ) );
 	inq_push( e );
 	return 1;
 }

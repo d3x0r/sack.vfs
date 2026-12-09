@@ -1024,6 +1024,7 @@ void RenderObject::getContext( const FunctionCallbackInfo<Value>& args ) {
 		// they pass unclaimed events on as before.
 		RCALL( r, SetMouseHandler, ( r->r, doMouse, (uintptr_t)r ) );
 		RCALL( r, SetKeyboardHandler, ( r->r, doKey, (uintptr_t)r ) );
+		RCALL( r, SetLoseFocusHandler, ( r->r, doLoseFocus, (uintptr_t)r ) );
 		Image display = RGetDisplayImage( r );
 		if( display ) {
 			display->flags |=  IF_FLAG_FINAL_RENDER;
@@ -1197,6 +1198,25 @@ void RenderObject::reveal( const FunctionCallbackInfo<Value>& args ) {
 	RCALL( r, RestoreDisplay, ( r->r ) );
 }
 
+// The host whose HUD panel holds the OS mouse (OwnMouse) for a drag.
+static RenderObject *hudOwner;
+
+extern "C" void webgpu_render_release_mouse( void );
+
+// Window thread. `gain` non-NULL = this window lost focus (to that one).
+// The OS clears its button state then but sends no release, so a HUD drag or
+// capture in progress would still be latched when focus comes back; hand the
+// HUD a release, and drop the OS mouse ownership the drag took.
+static void CPROC doLoseFocus( uintptr_t psv, PRENDERER gain ) {
+	RenderObject *r = (RenderObject *)psv;
+	if( !gain || r->closed || !r->has_webgpu_context ) return;
+	if( hudOwner == r ) {
+		hudOwner = NULL;
+		RCALL( r, OwnMouseEx, ( r->r, FALSE DBG_SRC ) );
+	}
+	webgpu_render_release_mouse();
+}
+
 static uintptr_t CPROC doMouse( uintptr_t psv, int32_t x, int32_t y, uint32_t b ) {
 	RenderObject *r = (RenderObject *)psv;
 	//lprintf( "Mouse:%d,%d,%d", x, y, b );
@@ -1206,8 +1226,21 @@ static uintptr_t CPROC doMouse( uintptr_t psv, int32_t x, int32_t y, uint32_t b 
 	// the mouse first; one that takes it consumes the event and JS doesn't
 	// get it. World-space panels aren't hit here -- JS routes those with
 	// ctx.dispatchRay() from its own raycast.
-	if( r->has_webgpu_context && webgpu_render_dispatch_mouse( x, y, b ) )
-		return 1;
+	if( r->has_webgpu_context ) {
+		// A button held on a HUD panel owns the OS mouse until release.
+		// Otherwise a drag that outruns its panel leaves the window's
+		// opaque area (a transparent host passes the mouse through) and the
+		// panel stops getting moves until the cursor comes back over it.
+		int took = webgpu_render_dispatch_mouse( x, y, b );
+		if( took && MAKE_SOMEBUTTONS( b ) && hudOwner != r ) {
+			hudOwner = r;
+			RCALL( r, OwnMouseEx, ( r->r, TRUE DBG_SRC ) );
+		} else if( hudOwner == r && !MAKE_SOMEBUTTONS( b ) ) {
+			hudOwner = NULL;
+			RCALL( r, OwnMouseEx, ( r->r, FALSE DBG_SRC ) );
+		}
+		if( took ) return 1;
+	}
 
 	// Fire the original "mouse" event (back-compat) only when something is
 	// listening. MakeEvent blocks until the V8 thread has run the event, and

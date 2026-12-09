@@ -66,8 +66,19 @@ static PRENDER_INTERFACE os_render( void )
 	if( !os ) os = (PRENDER_INTERFACE)GetInterface( "render" );
 	return ( os && os != &WebgpuRenderInterface ) ? os : NULL;
 }
+// Text captured on the window thread with the key being delivered (see
+// render_ops.cc deliver_key); the live OS state may have moved on by the
+// time the JS thread asks.
+extern "C" const char *webgpu_render_delivering_key_text( int key );
+extern "C" const TEXTCHAR *webgpu_os_key_text( int key )
+{
+	PRENDER_INTERFACE os = os_render();
+	return ( os && os->_GetKeyText ) ? os->_GetKeyText( key ) : NULL;
+}
 static const TEXTCHAR * CPROC wgpu_GetKeyText( int key )
 {
+	const char *t = webgpu_render_delivering_key_text( key );
+	if( t ) return t;
 	PRENDER_INTERFACE os = os_render();
 	return ( os && os->_GetKeyText ) ? os->_GetKeyText( key ) : NULL;
 }
