@@ -235,6 +235,9 @@ export function getRequestHandler( serverOpts ) {
 		if( req.url.startsWith( "/common/" ) ) {
 			paths.push( commonPath );
 			req.url = req.url.replace("/common", "" );
+		} else if( req.url.startsWith( "/http-ws/" ) ) {
+			paths.push( "." );
+			req.url = req.url.replace("/http-ws", "" );
 		} else if( req.url.startsWith( "/node_modules/" ) && moduleAllowed( req.url ) ) {
 				if( npm_path instanceof Array ) paths.push( ...npm_path );
 				else paths.push( npm_path );
