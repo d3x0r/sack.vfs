@@ -18,7 +18,7 @@ server.on( "connect", (ws, _ws )=>{
 } );
 
 server.on( "run", (ws, _ws )=>{
-	sack.task( {bin:ws.run});
+	sack.task( {bin:state.currentPath+"\\"+ws.run});
 	//console.log( "smart sockets?", _ws );
 } );
 

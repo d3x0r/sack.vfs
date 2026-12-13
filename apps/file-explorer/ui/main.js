@@ -14,10 +14,9 @@ protocol.on( "dir", (msg)=>{
 	dirList.reset();
 	fileList.reset();
 	msg.dir.sort( (a,b)=>{return a.written.getTime()>b.written.getTime()?-1:1} );
-	let inD = null;
 	for( let e of msg.dir ) {
-			if( e.folder ) inD = dirList.add( e );
-			else fileList.add(inD,e);
+			if( e.folder ) dirList.add( e );
+			else fileList.add(e);
 	}
  } );
 
@@ -68,7 +67,7 @@ class FileList {
 		this.list.innerHTML = "";
 	}
 
-	add( inD, d ) {
+	add( d ) {
 		const listRow = document.createElement( "li" );
 		listRow.className = "file-list-row";
 		const name = document.createElement( "span" );
@@ -81,7 +80,7 @@ class FileList {
 		listRow.appendChild( date );
 		this.list.appendChild( listRow );
 		listRow.addEventListener( "click", (evt)=>{
-			protocol.run(inD,d);
+			protocol.run(d);
 		} );
 
 	}
