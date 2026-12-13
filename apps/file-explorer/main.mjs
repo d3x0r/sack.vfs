@@ -17,8 +17,10 @@ server.on( "connect", (ws, _ws )=>{
 	//console.log( "smart sockets?", _ws );
 } );
 
-server.on( "run", (ws, _ws )=>{
-	sack.task( {bin:state.currentPath+"\\"+ws.run});
+server.on( "run", (ws, msg )=>{
+	const state = connectionData.get( ws );
+	console.log( "run:", msg.run );
+	sack.Task( {bin:state.currentPath+"\\"+msg.run});
 	//console.log( "smart sockets?", _ws );
 } );
 
@@ -51,6 +53,7 @@ server.on( "upDir", (ws, msg ) =>{
 	if( !state.currentPath || ( parts[0].length && parts.length < 3 )  || ( !parts[0].length && parts.length < 2 )) {
 		state.currentPath = "";
 		const roots = disk.roots().map( r=>({name:r.replace('\\','/'), folder:true, created:new Date(), written:new Date() }) );
+		roots.push( { name: sack.Volume.expandPath( "\\\\tnas-b917\\appdata2" ), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( "~/" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( "./" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( ";/" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
