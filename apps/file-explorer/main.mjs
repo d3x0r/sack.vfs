@@ -1,6 +1,5 @@
 import {sack} from "sack.vfs";
 const disk = sack.Volume();
-console.log( "roots:", disk.roots() );
 
 import {ExplorerProtocol} from "./protocol.mjs"
 
@@ -19,9 +18,7 @@ server.on( "connect", (ws, _ws )=>{
 
 server.on( "run", (ws, msg )=>{
 	const state = connectionData.get( ws );
-	console.log( "run:", msg.run );
 	sack.Task( {bin:state.currentPath+"\\"+msg.run});
-	//console.log( "smart sockets?", _ws );
 } );
 
 server.on( "dir", (ws, msg)=>{
@@ -53,7 +50,12 @@ server.on( "upDir", (ws, msg ) =>{
 	if( !state.currentPath || ( parts[0].length && parts.length < 3 )  || ( !parts[0].length && parts.length < 2 )) {
 		state.currentPath = "";
 		const roots = disk.roots().map( r=>({name:r.replace('\\','/'), folder:true, created:new Date(), written:new Date() }) );
-		roots.push( { name: sack.Volume.expandPath( "\\\\tnas-b917\\appdata2" ), folder: true, created:new Date(), written: new Date() } );
+		if( process.env.ROOTS ) {
+			const envRoots = sack.JSOX.parse( process.env.ROOTS );
+			for( let root of envRoots ) {
+				roots.push( { name: sack.Volume.expandPath( root ), folder: true, created:new Date(), written: new Date() } );			
+			}
+		}
 		roots.push( { name: sack.Volume.expandPath( "~/" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( "./" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( ";/" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
