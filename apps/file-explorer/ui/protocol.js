@@ -10,7 +10,9 @@ export class ExplorerProtocol extends Protocol {
 	dir() {
 		this.send( {op:"dir"} );
 	}
-
+	run(d) {
+		this.send( {op:"run",run:d } );
+	}
 	setDir( setDir ) {
 		this.send( {op:"setDir", setDir } );
 	}

@@ -1,5 +1,6 @@
 import {sack} from "sack.vfs";
 const disk = sack.Volume();
+console.log( "roots:", disk.roots() );
 
 import {ExplorerProtocol} from "./protocol.mjs"
 
@@ -13,6 +14,11 @@ server.server.on( "/client-protocol.js", (req,res)=>{
 
 server.on( "connect", (ws, _ws )=>{
 	connectionData.set( _ws, new ConnectionData() );
+	//console.log( "smart sockets?", _ws );
+} );
+
+server.on( "run", (ws, _ws )=>{
+	sack.task( {bin:ws.run});
 	//console.log( "smart sockets?", _ws );
 } );
 

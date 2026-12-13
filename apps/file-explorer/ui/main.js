@@ -78,6 +78,9 @@ class FileList {
 		listRow.appendChild( name );
 		listRow.appendChild( date );
 		this.list.appendChild( listRow );
+		listRow.addEventListener( "click", (evt)=>{
+			protocol.run(d);
+		} );
 
 	}
 
