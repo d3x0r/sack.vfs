@@ -13,7 +13,7 @@ protocol.on( "dir", (msg)=>{
 	console.log( "Protocol directory replied" );
 	dirList.reset();
 	fileList.reset();
-	msg.dir.sort( (a,b)=>{return a.written.getTime()<b.written.getTime()?-1:1} );
+	msg.dir.sort( (a,b)=>{return a.written.getTime()>b.written.getTime()?-1:1} );
 	let inD = null;
 	for( let e of msg.dir ) {
 			if( e.folder ) inD = dirList.add( e );
