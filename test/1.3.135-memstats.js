@@ -24,10 +24,12 @@ describe( 'Added in 1.3.135 - system.memStats', function () {
 		// an allocation reaches these numbers at all, so it asks for movement, and for the
 		// arena's own totals -- which only grow -- not to go backwards.
 		// A streaming parser, because it holds C-side memory for as long as this does
-		// and nothing else in the process owns it.  This was an anonymous in-memory
-		// Volume, which works alone but fails with "Volume failed to open" as soon as
-		// anything else in the suite has made one -- only the first succeeds per
-		// process, so the test failed on that and not on the gauge at all.
+		// and nothing else in the process owns it.  This used to call `Volume( null, null )`
+		// and that throws "Volume failed to open" -- not every time, which is what made
+		// the test look flaky.  Two nulls are not the same call as no arguments at all:
+		// VolumeObject::New() branches on argc, and anything but zero generates a mount
+		// name rather than using the default mount.  Either way, opening a volume was
+		// never what this test needed.
 		const before = SACK.system.memStats();
 		let hold = SACK.JSOX.begin( () => {} );
 		const after = SACK.system.memStats();
