@@ -23,13 +23,20 @@ describe( 'Added in 1.3.135 - system.memStats', function () {
 		// rather than on anything about the gauge.  What it is really here to show is that
 		// an allocation reaches these numbers at all, so it asks for movement, and for the
 		// arena's own totals -- which only grow -- not to go backwards.
+		// A streaming parser, because it holds C-side memory for as long as this does
+		// and nothing else in the process owns it.  This was an anonymous in-memory
+		// Volume, which works alone but fails with "Volume failed to open" as soon as
+		// anything else in the suite has made one -- only the first succeeds per
+		// process, so the test failed on that and not on the gauge at all.
 		const before = SACK.system.memStats();
-		let hold = SACK.Volume( null, null ); // an in-memory volume
+		let hold = SACK.JSOX.begin( () => {} );
 		const after = SACK.system.memStats();
 		// `used + free` is chunk payload and is NOT monotonic: splitting a chunk to satisfy
-		// a request adds a header, and those bytes leave the payload totals -- this very
-		// allocation took the pair 1014304 -> 1014208.  The chunk count is the figure that
-		// only grows, which is also the one a leak hunt watches.
+		// a request adds a header, and those bytes leave the payload totals -- that pair
+		// was seen going 1014304 -> 1014208 across a single allocation.  Nor does every
+		// request make a chunk: a free block too small to leave a remainder behind is
+		// handed over whole, so the counts can hold still while the bytes move.  Between
+		// them, something has to move, and the arena's own count must not go backwards.
 		expect( after.chunks, 'chunk count never shrinks' ).to.be.at.least( before.chunks );
 		expect( after.used !== before.used || after.chunks !== before.chunks
 		      , 'the allocation shows up somewhere in the numbers' ).to.be.true;
