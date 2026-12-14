@@ -1,6 +1,5 @@
 
-require( ".." )((vfs)=>{
-//vfs.TLS.seed( )
+const vfs = require( ".." )
 
 
 
@@ -31,4 +30,3 @@ console.log( cert );
 if( vfs.TLS.validate( {cert:signedCert3, chain:signedCert2+cert} ) )
 	console.log( "Chain is valid." );
 
-});
