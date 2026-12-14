@@ -132,7 +132,9 @@ export default sack;
 export {sack};
 
 import jsoxHook from  "./sack-jsox.mjs";
+import logHook from "./sack-log.cjs";
 jsoxHook(sack);
+logHook(sack);
 import objStoreHook from "./object-storage.mjs" 
 objStoreHook(sack);
 import objStoreCbHook from "./object-storage-cb.mjs"

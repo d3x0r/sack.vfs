@@ -131,6 +131,9 @@ sack.DateNS = require( "./sack-datens.cjs" ).DateNS;
 
 require( "./sack-jsox.cjs" )(sack);
 
+// log() formats like node util.format(); see sack-log.cjs.
+require( "./sack-log.cjs" )(sack);
+
 //const r = ( require( "./object-storage.mjs" ).default )( sack );
 //require( "./object-storage-cb.cjs" )(sack);
 

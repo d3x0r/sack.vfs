@@ -624,7 +624,11 @@ void VolumeObject::doInit( Local<Context> context, Local<Object> exports, bool i
 	//SetAllocateLogging( TRUE );
 	(exports)->DefineOwnProperty( isolate->GetCurrentContext(), String::NewFromUtf8Literal(isolate, "memDump" )
 		, v8::Function::New( isolate->GetCurrentContext(), dumpMem ) .ToLocalChecked(), ReadOnlyProperty );
-	SET_READONLY_METHOD( exports, "log", logString );
+	// The JS layer (sack-log.cjs) replaces log() with one that formats its arguments
+	// like node util.format(), so this export is writable for it to replace; the
+	// unformatted printer stays available, read-only, as logString().
+	NODE_SET_METHOD( exports, "log", logString );
+	SET_READONLY_METHOD( exports, "logString", logString );
 	SET_READONLY_METHOD( exports, "memLog", logMem );
 	SET_READONLY_METHOD( exports, "memDump", dumpMem );
 	SET_READONLY_METHOD( VolFunc, "mkdir", mkdir );
