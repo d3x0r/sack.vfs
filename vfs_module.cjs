@@ -1,18 +1,7 @@
 "use strict";
 
-// Where the built addon lives and which configuration to take it from is the same
-// search for both entry points; it is in sack-native.cjs, shared with vfs_ivm.mjs.
-const loadNative = require( './sack-native.cjs' );
-
-const { sack, isGUI } = loadNative( {
-	require: require,
-	dirname: __dirname,
-	process: process,
-	onFail: function( errors ) {
-		// If a host has put a log() in scope, let it have the errors before we throw.
-		if( "undefined" !== typeof log ) log( errors.join( ',' ) );
-	},
-} );
+// Where the built addon lives and which configuration to take it from: sack-native.cjs.
+const { sack, isGUI } = require( './sack-native.cjs' )();
 
 module.exports=exports=sack;
 
