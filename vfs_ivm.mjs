@@ -1,132 +1,19 @@
-
-
-
 if( "undefined" === typeof process ) 
 	var process = {
 			platform : "ivm",
 		}
 
-var sack, errN = [];
-try {
-	//sack = require('sack' );
-	//console.log( "Got sack loaded?" );
-} catch( err ) {
-	errN.push(err);
-}
+// Finding the built addon is the same search vfs_module.cjs does; it lives in
+// sack-native.cjs now.  `require` and `__dirname` are the host's -- this file is loaded
+// somewhere that provides them -- and the "./build/..." paths resolve against this file
+// just as they did when the search was written out here.
+import loadNative from "./sack-native.cjs";
 
-let basePath = ( process.platform === "win32" )?process.env.PATH:null;
-let isGUI = false;
-function includeNative( gui ) {
-isGUI = gui;
-const name = gui?"sack_gui.node":"sack_vfs.node";
-if( !sack )
-  if( process.platform === 'browser' ) { // electron
-      try {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\Release\\bin"
-					+";"+__dirname+"\\build\\Release\\share\\SACK\\plugins"
-          sack = require( "./build/Release/" + name );
-			console.log( "Release loaded Yes.", sack );
-      } catch( err ){
-        errN.push(err);
-      }
-		if( !sack )
-          try {
-				if( gui && basePath )
-					process.env.PATH = basePath
-						+";"+__dirname+"\\build\\Debug\\bin"
-						+";"+__dirname+"\\build\\Debug\\share\\SACK\\plugins"
-              sack = require( "./build/Debug/" + name );
-				console.log( "Debug loaded Yes.", sack );
-          } catch( err ){
-            errN.push(err);
-          }
-		if( !sack )
-			try {
-				if( gui && basePath )
-					process.env.PATH = basePath
-						+";"+__dirname+"\\build\\RelWithDebInfo\\bin"
-						+";"+__dirname+"\\build\\RelWithDebInfo\\share\\SACK\\plugins"
-				sack = require( "./build/RelWithDebInfo/" + name );
-			} catch( err ){
-            errN.push(err);
-          }
-  } else if( process.platform === 'win32' ) {
-    try {
-      if( process.config.target_defaults.default_configuration === 'Debug' 
-		   || ( Number(process.version.split('.')[0].split('v')[1]) >= 16 ) 
-		   || ( Number(process.version.split('.')[0].split('v')[1]) < 12 ) ) {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\Debug\\bin"
-					+";"+__dirname+"\\build\\Debug\\share\\SACK\\plugins"
-			sack = require( "./build/Debug/" + name );
-		}
-    } catch( err ){
-      errN.push(err);
-    }	
-
-	if( process.config.target_defaults.default_configuration === 'Release' ) {
-		try {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\RelWithDebInfo\\bin"
-					+";"+__dirname+"\\build\\RelWithDebInfo\\share\\SACK\\plugins"
-          sack = require( "./build/RelWithDebInfo/" + name );
-      } catch( err ){
-        errN.push(err);
-      }
-		if( !sack )
-      try {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\Release\\bin"
-					+";"+__dirname+"\\build\\Release\\share\\SACK\\plugins"
-          sack = require( "./build/Release/" + name );
-      } catch( err ){
-        errN.push(err);
-      }
-    }
-  } else {
-    if( !sack )
-      try {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\RelWithDebInfo\\bin"
-					+";"+__dirname+"\\build\\RelWithDebInfo\\share\\SACK\\plugins"
-          sack = require( "./build/RelWithDebInfo/" + name );
-      } catch( err ){
-        errN.push(err);
-      }
-    if( !sack )
-      try {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\Debug\\bin"
-					+";"+__dirname+"\\build\\Debug\\share\\SACK\\plugins"
-        sack = require( "./build/Debug/" + name );
-      } catch( err ){
-        errN.push(err);
-      }
-    if( !sack )
-      try {
-			if( gui && basePath )
-				process.env.PATH = basePath
-					+";"+__dirname+"\\build\\Release\\bin"
-					+";"+__dirname+"\\build\\Release\\share\\SACK\\plugins"
-			sack = require( "./build/Release/" + name );
-      } catch( err ){
-        errN.push(err);
-      }
-  }
-	if( !sack && !gui ) includeNative( true );
-}
-includeNative( false );
-if( !sack ) {
-	const util = require('util');
-	throw new Error( util.format( "Failed to match configuration:", process && process.config && process.config.target_defaults && process.config.target_defaults.default_configuration, "\n", errN.join(',') ) );
-}
+const { sack, isGUI } = loadNative( {
+	require: require,
+	dirname: __dirname,
+	process: process,
+} );
 
 export default sack;
 export {sack};
