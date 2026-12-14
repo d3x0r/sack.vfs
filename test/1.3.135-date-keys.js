@@ -39,3 +39,16 @@ describe( 'Added in 1.3.135 - a date in key position', function () {
 		expect( JSOX.parse( '[1.5,-5,0xff,1e+5]' ) ).to.deep.equal( [ 1.5, -5, 255, 100000 ] );
 	} );
 } );
+
+// matches jsox.mjs: a ':' at the top level has no field name to follow, and silently
+// returning the leading number dropped the rest of the text
+describe( 'Added in 1.3.135 - a stray colon at the top level', function () {
+	it( 'faults instead of returning the leading number', function () {
+		expect( () => JSOX.parse( '12:30' ) ).to.throw( /has no field name/ );
+		expect( () => JSOX.parse( '03:04:05' ) ).to.throw( /has no field name/ );
+	} );
+	it( 'leaves a numeric key alone, which is where a colon does belong', function () {
+		expect( JSOX.parse( '{12:30}' ) ).to.deep.equal( { '12': 30 } );
+		expect( [ ...JSOX.parse( 'map{1:x}' ).entries() ] ).to.deep.equal( [ [ '1', 'x' ] ] );
+	} );
+} );

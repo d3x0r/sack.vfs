@@ -75936,6 +75936,19 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 									|| c == '/' || c == '#'
 									|| c == ',' || c == ']' || c == '}' || c == ':'
 									|| c == '{' || c == '[' || c == '"' || c == '\'' || c == '`' ) {
+									// A ':' ends a number only where something can be waiting for it: a
+									// key's value.  At the top level nothing is, and a completed number
+									// there finishes the document's value outright, so the ':' was handed
+									// back to a reader that had already stopped -- `12:30` returned 12 and
+									// `03:04:05` returned 3, the rest of the text dropped without a word.
+									// Whoever writes that means a time, which needs its date; RFC 3339 has
+									// no time-only form.  (Matches jsox.mjs.)
+									if( c == ':' && state->parse_context == JSOX_CONTEXT_UNKNOWN ) {
+										state->status = FALSE;
+										if( !state->pvtError ) state->pvtError = VarTextCreate();
+										vtprintf( state->pvtError, "fault while parsing; ':' has no field name to follow at this level; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, jsox_runeText( state, c ), state->n, state->line, state->col );
+										break;
+									}
 									//lprintf( "Non numeric character received; push the value we have" );
 									(*output->pos) = 0;
 									break;

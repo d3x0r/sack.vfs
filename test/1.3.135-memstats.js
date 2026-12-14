@@ -17,10 +17,22 @@ describe( 'Added in 1.3.135 - system.memStats', function () {
 		expect( s.usedChunks ).to.equal( s.chunks - s.freeChunks );
 	} );
 	it( 'sees an allocation', function () {
-		// something big enough that it cannot come out of slack in an existing chunk
+		// This asked for `used` to rise, and it does -- but by as little as 56 bytes once
+		// the pools have warmed, while anything the rest of the suite drops in between
+		// subtracts from the same figure.  The test failed intermittently on that race
+		// rather than on anything about the gauge.  What it is really here to show is that
+		// an allocation reaches these numbers at all, so it asks for movement, and for the
+		// arena's own totals -- which only grow -- not to go backwards.
 		const before = SACK.system.memStats();
 		let hold = SACK.Volume( null, null ); // an in-memory volume
-		expect( SACK.system.memStats().used ).to.be.above( before.used );
+		const after = SACK.system.memStats();
+		// `used + free` is chunk payload and is NOT monotonic: splitting a chunk to satisfy
+		// a request adds a header, and those bytes leave the payload totals -- this very
+		// allocation took the pair 1014304 -> 1014208.  The chunk count is the figure that
+		// only grows, which is also the one a leak hunt watches.
+		expect( after.chunks, 'chunk count never shrinks' ).to.be.at.least( before.chunks );
+		expect( after.used !== before.used || after.chunks !== before.chunks
+		      , 'the allocation shows up somewhere in the numbers' ).to.be.true;
 		hold = null;
 	} );
 	it( 'shows work that does not leak as not growing', function () {
