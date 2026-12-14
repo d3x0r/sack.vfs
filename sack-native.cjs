@@ -4,15 +4,54 @@
 // vfs_ivm.mjs, in about seventy near-identical lines each.  This is that search, once.
 //
 // Everything it needs is handed in, so this module makes no assumptions about how it was
-// itself loaded: `require` is the caller's own, which keeps "./build/..." resolving
-// relative to the caller exactly as it did when the code sat there, and `process` is the
-// caller's too -- vfs_ivm.mjs runs where there may be no such global and supplies a stand
-// in of its own.
+// itself loaded: `require` is the caller's own, which keeps "./build/..." and
+// "./package.json" resolving relative to the caller exactly as they did when the code sat
+// there, and `process` is the caller's too -- vfs_ivm.mjs runs where there may be no such
+// global and supplies a stand in of its own.
 
-// One attempt.  `force` re-requires even when something has already loaded, which the
-// win32/Release order relies on; see includeNative() below.
-function attempt( state, config, gui, force ) {
-	if( state.sack && !force ) return;
+// The gui build is the same source tree under a different package name; build.mjs decides
+// which one it is building by reading package.json, so read the same thing here rather
+// than guessing from what happens to be on disk.  An install of the gui package has no
+// sack_vfs.node to find, and this is how we know not to go looking for one first.
+const GUI_PACKAGE = "@d3x0r/sack-gui";
+
+function addonOrder( req ) {
+	let gui = false;
+	try {
+		gui = req( "./package.json" ).name === GUI_PACKAGE;
+	} catch( err ) {
+		// No package.json to read (some hosts cannot require one); fall back to trying
+		// both, vfs first, which is what this did before it read the name at all.
+	}
+	// The other one is still tried afterwards: a tree can have both built.
+	return gui ? [ true, false ] : [ false, true ];
+}
+
+// Which configurations to try, best first.
+function configOrder( proc ) {
+	if( proc.platform === 'browser' ) // electron, which ships release built
+		return [ "Release", "RelWithDebInfo", "Debug" ];
+	if( proc.platform !== 'win32' )
+		return [ "RelWithDebInfo", "Debug", "Release" ];
+	// On windows the addon and node itself have to agree about the C runtime -- there
+	// were node and CRT versions where a debug addon in a release node did not survive
+	// being loaded, which is why node itself used to be rebuilt as Debug to use one -- so
+	// node's own configuration goes first here and a mismatched build is a last resort
+	// rather than, as it used to be, the first thing tried.
+	let debugNode = false;
+	try {
+		debugNode = proc.config.target_defaults.default_configuration === 'Debug';
+	} catch( err ) {
+		// No process.config at all: treat it as a release node, which it almost certainly
+		// is, and let the Debug build be the last thing tried.
+	}
+	return debugNode
+		? [ "Debug", "RelWithDebInfo", "Release" ]
+		: [ "RelWithDebInfo", "Release", "Debug" ];
+}
+
+// One attempt, for one configuration of one of the two addons.
+function attempt( state, config, gui ) {
 	try {
 		// Only the GUI build needs its dlls and plugins found, and only on windows,
 		// where state.basePath is set.
@@ -22,51 +61,15 @@ function attempt( state, config, gui, force ) {
 				+ ";" + state.dirname + "\build\\" + config + "\share\SACK\plugins";
 		state.sack = state.require( "./build/" + config + "/"
 			+ ( gui ? "sack_gui.node" : "sack_vfs.node" ) );
+		state.isGUI = gui;
 	} catch( err ) {
 		state.errors.push( err );
 	}
 }
 
-function nodeMajor( proc ) {
-	return Number( proc.version.split( '.' )[ 0 ].split( 'v' )[ 1 ] );
-}
-
-function includeNative( state, gui ) {
-	state.isGUI = gui;
-	if( state.sack ) return;
-	if( state.process.platform === 'browser' ) { // electron
-		attempt( state, "Release", gui );
-		attempt( state, "Debug", gui );
-		attempt( state, "RelWithDebInfo", gui );
-	} else if( state.process.platform === 'win32' ) {
-		let config;
-		try {
-			config = state.process.config.target_defaults.default_configuration;
-			if( config === 'Debug' || nodeMajor( state.process ) >= 16
-			    || nodeMajor( state.process ) < 12 )
-				attempt( state, "Debug", gui, true );
-		} catch( err ) {
-			state.errors.push( err );
-		}
-		if( config === 'Release' ) {
-			// Deliberately unguarded: under node 16 and up Debug is tried first whatever
-			// the configuration says, and a Release install that also has a stale Debug
-			// build lying about wants the RelWithDebInfo one to win.
-			attempt( state, "RelWithDebInfo", gui, true );
-			attempt( state, "Release", gui );
-		}
-	} else {
-		attempt( state, "RelWithDebInfo", gui );
-		attempt( state, "Debug", gui );
-		attempt( state, "Release", gui );
-	}
-	// Nothing for the plain build; the GUI build carries the same addon surface.
-	if( !state.sack && !gui ) includeNative( state, true );
-}
-
-// options.require  - the caller's require, used for "./build/..." and for "util"
+// options.require  - the caller's require, used for "./build/...", "./package.json", "util"
 // options.dirname  - the package directory ( the caller's __dirname )
-// options.process  - the process object to read platform, config, version and env from
+// options.process  - the process object to read platform, config and env from
 // options.onFail   - called with the collected errors before the throw, for a last log
 // Returns { sack, isGUI, errors }; throws if no configuration matched, with the same
 // message both entry points used to build for themselves.
@@ -81,16 +84,20 @@ function loadNative( options ) {
 		isGUI: false,
 		errors: [],
 	};
-	includeNative( state, false );
-	if( !state.sack ) {
-		if( options.onFail ) options.onFail( state.errors );
-		const util = state.require( 'util' );
-		throw new Error( util.format( "Failed to match configuration:"
-			, proc && proc.config && proc.config.target_defaults
-				&& proc.config.target_defaults.default_configuration
-			, "\n", state.errors.join( ',' ) ) );
+	const configs = configOrder( proc );
+	for( const gui of addonOrder( state.require ) ) {
+		for( const config of configs ) {
+			attempt( state, config, gui );
+			if( state.sack ) return { sack: state.sack, isGUI: state.isGUI
+				, errors: state.errors };
+		}
 	}
-	return { sack: state.sack, isGUI: state.isGUI, errors: state.errors };
+	if( options.onFail ) options.onFail( state.errors );
+	const util = state.require( 'util' );
+	throw new Error( util.format( "Failed to match configuration:"
+		, proc && proc.config && proc.config.target_defaults
+			&& proc.config.target_defaults.default_configuration
+		, "\n", state.errors.join( ',' ) ) );
 }
 
 module.exports = exports = loadNative;
