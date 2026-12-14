@@ -12,7 +12,16 @@ const GUI_PACKAGE = "@d3x0r/sack-gui";
 
 // Which addon to try, best first; the other is still tried, as a tree can have both built.
 function addonOrder() {
-	return require( "./package.json" ).name === GUI_PACKAGE ? [ true, false ] : [ false, true ];
+	let gui = false;
+	try {
+		gui = require( "./package.json" ).name === GUI_PACKAGE;
+	} catch( err ) {
+		// No package.json to read: an install that filtered it out, or a bundler that
+		// did not keep it.  Try the vfs addon first, as this did before it read the
+		// name at all; a gui install then finds its addon on the second pass instead
+		// of not being looked for at all.
+	}
+	return gui ? [ true, false ] : [ false, true ];
 }
 
 // Which configurations to try, best first.
