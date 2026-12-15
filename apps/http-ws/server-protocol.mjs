@@ -32,7 +32,15 @@ export class Protocol extends Events {
 		this.#opts = opts|| { resourcePath:"ui", port:Number(process.env.PORT)||4321 };
 		// resource path is from current working directory (where it ran from)
 		if( opts && opts.protocol ) Protocol.protocol = opts.portocol;
-		if( "WS" in opts ) {
+		/*
+		 * A subclass may define fileHeaders( req, res, headers, info ) to set the
+		 * headers sent with each static file (caching, for one).  Change
+		 * `headers` in place; return false after answering the request itself.
+		 * Without it, files go out as they always have, with no cache headers.
+		 */
+		if( typeof this.fileHeaders === "function" && !this.#opts.fileHeaders )
+			this.#opts.fileHeaders = ( ...args )=>this.fileHeaders( ...args );
+		if( "WS" in this.#opts ) {
 			Protocol.#WS = opts.WS;
 		}
 		this.server = openServer( this.#opts 
