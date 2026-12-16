@@ -65,23 +65,34 @@ endif()
 # between Windows and Linux — and worse, a sync that fast-forwards applies the
 # other machine's choice with no conflict to warn you.
 #
-# An existing checkout always wins, because that is where local Dawn patches
-# live. Right now that means Windows: the D3D12 transparency patch
-# (SwapChainD3D.cpp + DirectComposition) is not upstream and has no upstream
-# equivalent, so that build must keep using its own tree.
+# An existing checkout always wins, because that is where in-progress Dawn work
+# lives. Otherwise clone -- and clone the *fork*, not upstream.
 #
-# Anywhere else, clone. The Vulkan transparency fix landed upstream as 77e3a0e4a
-# on 2026-09-14 and is contained in the tag below, so a Linux build needs no
-# patched fork at all — it uses the Vulkan backend and gets it from stock Dawn.
+# Cloning stock google/dawn was wrong and silently so. The D3D12 transparency
+# patch (SwapChainD3D.cpp + DirectComposition) is not upstream and has no
+# upstream equivalent, so a stock clone builds a Dawn whose windows simply are
+# not transparent, with nothing to say why. That is exactly what happened on
+# 2026-12-16: deleting build/ took the patched checkout with it, this branch
+# cloned upstream, and the patch was gone.
+#
+# The fork tag carries upstream v20261009.190412 plus that one commit. Its
+# Vulkan counterpart landed upstream as 77e3a0e4a on 2026-09-14 and is already
+# in the base tag, so the fork is one commit ahead of upstream, not a divergence
+# to maintain. Linux can use the same tag -- the D3D patch is inert there, since
+# that build turns the D3D backends off.
+#
+# Naming is <upstream tag>-d3x0r.N: bump N when the patch set on the same
+# upstream tag changes, move to the new upstream tag otherwise.
 set( DAWN_LOCAL_SOURCE "${CMAKE_BINARY_DIR}/Dawn_External-prefix/src/Dawn_External" )
+set( DAWN_FORK_TAG "v20261009.190412-d3x0r.1" )
 if( EXISTS "${DAWN_LOCAL_SOURCE}/CMakeLists.txt" )
 	message( STATUS "Dawn: using existing checkout at ${DAWN_LOCAL_SOURCE}" )
 	set( DAWN_SOURCE_ARGS SOURCE_DIR "${DAWN_LOCAL_SOURCE}" )
 else()
-	message( STATUS "Dawn: no local checkout, cloning v20261009.190412" )
+	message( STATUS "Dawn: no local checkout, cloning ${DAWN_FORK_TAG}" )
 	set( DAWN_SOURCE_ARGS
-		GIT_REPOSITORY "https://github.com/google/dawn"
-		GIT_TAG        "v20261009.190412"
+		GIT_REPOSITORY "https://github.com/d3x0r/dawn"
+		GIT_TAG        "${DAWN_FORK_TAG}"
 		GIT_SHALLOW    TRUE )
 	# GIT_SUBMODULES is deliberately NOT set here -- see the ExternalProject_Add
 	# call below, where it has to be written literally.
