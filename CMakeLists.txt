@@ -4,23 +4,20 @@ cmake_minimum_required(VERSION 3.21)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS On)
 
-# Compile several files of a project at once under the Visual Studio generator.
+# Compile parallelism is set per target, on sack_gui in CMakeLists.gui.txt, and
+# deliberately NOT globally here.
 #
-# /MP is set in CMakeLists.gui.txt, but /MP is cl.exe's flag and this builds
-# with the ClangCL toolset, where it does nothing. MSBuild's MultiToolTask is
-# the equivalent: it batches a project's compile tasks and runs them in
-# parallel, and it works for both toolsets.
+# CMAKE_VS_GLOBALS applies to every generated project, and all but one of them
+# -- sack, intershell, dekware, Dawn_External, OpenXR_External -- are
+# ExternalProject wrappers that compile nothing. They are a single CustomBuild
+# step that shells out to another msbuild. Routing those through MSBuild's
+# MultiToolTask scheduler made Dawn_External report "exited with code -1"
+# immediately after printing "Completed 'Dawn_External'": the sub-build had
+# succeeded and installed, and the wrapper task still failed, which then took
+# sack_gui's link with it.
 #
-# EnforceProcessCountAcrossBuilds keeps nested msbuild invocations -- the Dawn
-# and OpenXR sub-builds are msbuild run from inside msbuild -- from each sizing
-# a pool against the whole machine and oversubscribing it.
-#
-# Must be set before any target is created, hence up here. Ignored by every
-# non-VS generator, so the Ninja builds on Linux are unaffected.
-set( CMAKE_VS_GLOBALS
-	"UseMultiToolTask=true"
-	"EnforceProcessCountAcrossBuilds=true" )
-
+# The sub-builds get their parallelism from their own CMAKE_ARGS instead, where
+# it applies to the real compiling projects inside them.
 project( UnusedProjectName )
 
 ADD_DEFINITIONS( -DNODE_GYP_MODULE_NAME=sack_vfs )

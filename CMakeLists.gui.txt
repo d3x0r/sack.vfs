@@ -368,6 +368,27 @@ add_library(${PROJECT} SHARED
 
 set_target_properties(${PROJECT} PROPERTIES PREFIX "" SUFFIX ".node")
 
+# Compile this target's files in parallel under the Visual Studio generator.
+#
+# /MP8 above is cl.exe's flag and does nothing under the ClangCL toolset this
+# builds with. MSBuild's MultiToolTask is the equivalent that works for both:
+# it batches a project's compile tasks and runs them together.
+#
+# Set per target rather than through CMAKE_VS_GLOBALS, which would apply it to
+# every generated project -- and all the others here (sack, intershell,
+# dekware, Dawn_External, OpenXR_External) are ExternalProject wrappers that
+# compile nothing, just one CustomBuild step shelling out to another msbuild.
+# Under MultiToolTask, Dawn_External reported "exited with code -1" directly
+# after printing "Completed 'Dawn_External'" -- its sub-build had succeeded and
+# installed, yet the wrapper failed and took this target's link down with it.
+#
+# The sub-builds get their own parallelism through their CMAKE_ARGS, where it
+# lands on the real compiling projects inside them. Ignored by non-VS
+# generators, so Ninja builds are unaffected.
+set_target_properties(${PROJECT} PROPERTIES
+	VS_GLOBAL_UseMultiToolTask true
+	VS_GLOBAL_EnforceProcessCountAcrossBuilds true )
+
 if( CMAKE_COMPILER_IS_GNUCC )
    set_target_properties(${PROJECT} PROPERTIES COMPILE_FLAGS "-Wno-unused-result")
 endif( CMAKE_COMPILER_IS_GNUCC )
