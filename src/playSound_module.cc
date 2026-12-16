@@ -521,7 +521,7 @@ static void setCurrentVolume(Local<Name> property, Local<Value> value, const Pro
 #ifdef WIN32
 	Isolate* isolate = args.GetIsolate();
 	Local<Context> context = isolate->GetCurrentContext();
-	Local<Object> dev = args.This().As<Object>();
+	Local<Object> dev = getPCIHolder(args).As<Object>();
 	String::Value id(USE_ISOLATE(isolate) GET(dev, "id")/*->ToString(isolate->GetCurrentContext()).ToLocalChecked()*/);
 
 	double val = value->NumberValue(context).FromMaybe(0.0);
@@ -533,7 +533,7 @@ static void getCurrentVolume(Local<Name> property, const PropertyCallbackInfo<Va
 #ifdef WIN32
 	Isolate* isolate = args.GetIsolate();
 	Local<Context> context = isolate->GetCurrentContext();
-	Local<Object> dev = args.This().As<Object>();
+	Local<Object> dev = getPCIHolder(args).As<Object>();
 	String::Value id(USE_ISOLATE(isolate) GET(dev, "id")/*->ToString(isolate->GetCurrentContext()).ToLocalChecked()*/);
 
 	args.GetReturnValue().Set( Number::New( isolate, GetDeviceVolume(&id) ) );

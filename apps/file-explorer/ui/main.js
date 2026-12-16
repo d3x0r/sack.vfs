@@ -13,6 +13,7 @@ protocol.on( "dir", (msg)=>{
 	console.log( "Protocol directory replied" );
 	dirList.reset();
 	fileList.reset();
+	msg.dir.sort( (a,b)=>{return a.written.getTime()>b.written.getTime()?-1:1} );
 	for( let e of msg.dir ) {
 			if( e.folder ) dirList.add( e );
 			else fileList.add(e);
@@ -50,7 +51,7 @@ class DirectoryList {
 			protocol.setDir( d );
 		} );
 
-
+		return d;	
 	}
 }
 
@@ -78,6 +79,9 @@ class FileList {
 		listRow.appendChild( name );
 		listRow.appendChild( date );
 		this.list.appendChild( listRow );
+		listRow.addEventListener( "click", (evt)=>{
+			protocol.run(d);
+		} );
 
 	}
 

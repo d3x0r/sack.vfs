@@ -178,6 +178,34 @@ static void dumpMemory( const v8::FunctionCallbackInfo<Value>& args ) {
 		DebugDumpHeapMemEx( NULL, verbose );
 }
 
+static void memStats( const v8::FunctionCallbackInfo<Value>& args ) {
+	// The four aggregates the allocator already keeps a walk away: byte totals for
+	// owned and unowned chunks, and the counts of each.  This is what to poll when the
+	// question is only whether something is growing -- `dumpMemory()` logs the same
+	// numbers, and `dumpMemory( path )` writes a line per chunk, which was 1.4MB of
+	// addresses for a 5500-chunk heap.  Neither could be read back from JS.
+	//
+	// `used` and `free` are bytes of chunk payload, so they do not add up to the
+	// arena's size: every chunk also costs a header, which `chunks * CHUNK_SIZE` is.
+	//
+	// Under _DEBUG the walk is also a consistency check -- it validates each block's
+	// tag, size and prior link, and breaks into the debugger on a bad one -- so this
+	// is not free, and in that build it is not purely a read either.
+	Isolate* isolate = args.GetIsolate();
+	Local<Context> context = isolate->GetCurrentContext();
+	size_t free = 0, used = 0, chunks = 0, freeChunks = 0;
+	GetHeapMemStats( NULL, &free, &used, &chunks, &freeChunks );
+	Local<Object> result = Object::New( isolate );
+	// a double carries an exact integer to 2^53, which is past any arena these count
+	SET( result, "free", Number::New( isolate, (double)free ) );
+	SET( result, "used", Number::New( isolate, (double)used ) );
+	SET( result, "chunks", Number::New( isolate, (double)chunks ) );
+	SET( result, "freeChunks", Number::New( isolate, (double)freeChunks ) );
+	// the number the caller actually watches; a NULL slot is a free one
+	SET( result, "usedChunks", Number::New( isolate, (double)( chunks - freeChunks ) ) );
+	args.GetReturnValue().Set( result );
+}
+
 CRITICALSECTION cs;
 //volatile int xx[32];
 
@@ -524,6 +552,7 @@ void SystemInit( Isolate* isolate, Local<Object> exports )
   SET_READONLY_METHOD( systemInterface, "dumpRegisteredNames", dumpNames );
   SET_READONLY_METHOD( systemInterface, "reboot", reboot );
   SET_READONLY_METHOD( systemInterface, "dumpMemory", dumpMemory );
+  SET_READONLY_METHOD( systemInterface, "memStats", memStats );
   // used for name of event 'enableExitSignal'
   // and to somehow distinguish between 'node' and 'node'
   //NODE_SET_METHOD( systemInterface, "setProgramName", setProgramName );

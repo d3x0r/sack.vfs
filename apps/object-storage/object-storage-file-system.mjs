@@ -157,6 +157,8 @@ export class FileDirectory {
 			}
 			return this;
 		}
+		// Keep the parser's array so entries added during revival reach this directory.
+		if (field === "files") this.files = val;
 		return undefined;
 	}
 

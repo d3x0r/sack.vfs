@@ -94,10 +94,26 @@ static void moduleExit( void *arg ) {
 	InvokeExits();
 }
 
+// A path, a name or a key is a string, or the call is a mistake.  Every one of these
+// was handed straight to String::Utf8Value, which converts whatever it is given: a
+// number became its digits, so `mkdir( 5 )` made a directory called "5"; a variable
+// that was never set read the file "undefined"; and an object arrived as
+// "[object Object]".  Several of these had no check at all, so a call with no
+// arguments operated on "undefined" rather than saying anything.  A caller that really
+// does mean a number as a name can say so with String( n ).
+static LOGICAL stringArg( Isolate* isolate, Local<Value> value, const char* message ) {
+	if( value->IsString() ) return TRUE;
+	isolate->ThrowException( Exception::TypeError(
+		String::NewFromUtf8( isolate, TranslateText( message ), v8::NewStringType::kNormal ).ToLocalChecked() ) );
+	return FALSE;
+}
+
 static void vfs_b64xor(const v8::FunctionCallbackInfo<Value>& args ){
 	Isolate* isolate = args.GetIsolate();
 	int argc = args.Length();
 	if( argc > 1 ) {
+		if( !stringArg( isolate, args[0], "Data to xor must be a string" ) ) return;
+		if( !stringArg( isolate, args[1], "A key must be a string" ) ) return;
 		String::Utf8Value xor1( USE_ISOLATE( isolate ) args[0] );
 		String::Utf8Value xor2( USE_ISOLATE( isolate ) args[1] );
 		//lprintf( "is buffer overlapped? %s %s", *xor1, *xor2 );
@@ -113,12 +129,23 @@ static void vfs_u8xor(const v8::FunctionCallbackInfo<Value>& args ){
 	Local<Context> context = isolate->GetCurrentContext();
 	int argc = args.Length();
 	if( argc > 0 ) {
+		if( !stringArg( isolate, args[0], "Data to xor must be a string" ) ) return;
+		// The key is read as an object just below, and only the first argument was ever
+		// counted -- so a call with no key at all reached ToLocalChecked() on an empty
+		// handle and took the process down rather than reporting anything.
+		if( argc < 2 || !args[1]->IsObject() ) {
+			isolate->ThrowException( Exception::TypeError( String::NewFromUtf8( isolate
+				, TranslateText( "A key must be an object: { key, step }" )
+				, v8::NewStringType::kNormal ).ToLocalChecked() ) );
+			return;
+		}
 		String::Utf8Value xor1( USE_ISOLATE( isolate ) args[0] );
 		Local<Object> key = args[1]->ToObject( isolate->GetCurrentContext() ).ToLocalChecked();
 		//Local<Object> 
 		Local<Value> keyValue = GET(key, "key" );
 		Local<Value> stepValue = GET(key, "step");
 		int step = (int)stepValue->IntegerValue( isolate->GetCurrentContext() ).FromMaybe(0);
+		if( !stringArg( isolate, keyValue, "A key must be a string" ) ) return;
 		String::Utf8Value xor2( USE_ISOLATE( isolate ) keyValue );
 		//lprintf( "is buffer overlapped? %s %s %d", *xor1, *xor2, step );
 		char *out = u8xor( *xor1, (size_t)xor1.length(), *xor2, (size_t)xor2.length(), &step );
@@ -169,6 +196,7 @@ static void volumeRemount( const v8::FunctionCallbackInfo<Value>& args ) {
 		return;
 	int argc = args.Length();
 	if( argc > 0 ) {
+		if( !stringArg( isolate, args[0], "A filesystem name must be a string" ) ) return;
 		String::Utf8Value s( isolate, args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 		if( argc > 1 ) {
 			int num1 = (int)args[1]->ToNumber( context ).FromMaybe( Local<Number>() )->Value();
@@ -225,6 +253,9 @@ static void CleanupThreadResources( void* arg_ ) {
 
 static void logString( const v8::FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
+	// The one conversion here that is deliberate: this is `log()`, a diagnostic sink,
+	// and spelling a value out is what it is for.  Nothing downstream identifies
+	// anything by it, so `log( 5 )` is a line in the log and not a mistake.
 	String::Utf8Value s( isolate, args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 #if defined( _DEBUG ) || defined( _DEBUG_INFO )
 	_xlprintf(LOG_NOISE, "JS", 1 )
@@ -254,6 +285,7 @@ static void forceNextModule_set( Local<Name> property, Local<Value> value, const
 
 static void forceNextModule_add( const v8::FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
+	if( !stringArg( isolate, args[0], "A module name must be a string" ) ) return;
 	String::Utf8Value module( USE_ISOLATE( isolate ) args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 	AddLink( &moduleList, SegCreateFromCharLen( *module, module.length() ) );
 }
@@ -261,6 +293,7 @@ static void forceNextModule_add( const v8::FunctionCallbackInfo<Value>& args ) {
 
 static void forceNextModule_drop( const v8::FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
+	if( !stringArg( isolate, args[0], "A module name must be a string" ) ) return;
 	String::Utf8Value module( USE_ISOLATE( isolate ) args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 	INDEX idx, nidx = INVALID_INDEX;
 	PTEXT s;
@@ -606,7 +639,11 @@ void VolumeObject::doInit( Local<Context> context, Local<Object> exports, bool i
 	//SetAllocateLogging( TRUE );
 	(exports)->DefineOwnProperty( isolate->GetCurrentContext(), String::NewFromUtf8Literal(isolate, "memDump" )
 		, v8::Function::New( isolate->GetCurrentContext(), dumpMem ) .ToLocalChecked(), ReadOnlyProperty );
-	SET_READONLY_METHOD( exports, "log", logString );
+	// The JS layer (sack-log.cjs) replaces log() with one that formats its arguments
+	// like node util.format(), so this export is writable for it to replace; the
+	// unformatted printer stays available, read-only, as logString().
+	NODE_SET_METHOD( exports, "log", logString );
+	SET_READONLY_METHOD( exports, "logString", logString );
 	SET_READONLY_METHOD( exports, "memLog", logMem );
 	SET_READONLY_METHOD( exports, "memDump", dumpMem );
 	SET_READONLY_METHOD( VolFunc, "mkdir", mkdir );
@@ -744,6 +781,11 @@ void VolumeObject::volRekey( const v8::FunctionCallbackInfo<Value>& args ){
 	String::Utf8Value *key1;
 	String::Utf8Value *key2;
 	VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( args.This() );
+	// Before the volume is decrypted, not after: a key of the wrong type throws, and
+	// throwing past the decrypt would leave the volume open in the clear with no key
+	// set on it.
+	if( argc > 0 && !stringArg( isolate, args[0], "A volume key must be a string" ) ) return;
+	if( argc > 1 && !stringArg( isolate, args[1], "A volume key must be a string" ) ) return;
 	sack_vfs_decrypt_volume( vol->vol );
 	if( argc > 0 ) {
 		key1 = new String::Utf8Value( USE_ISOLATE( isolate ) args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
@@ -761,6 +803,7 @@ void VolumeObject::mkdir( const v8::FunctionCallbackInfo<Value>& args ){
 	Isolate* isolate = args.GetIsolate();
 	int argc = args.Length();
 	if( argc > 0 ) {
+  		if( !stringArg( isolate, args[0], "A path must be a string" ) ) return;
   		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		sack_mkdir( 0, *fName );
 	}
@@ -773,6 +816,7 @@ void VolumeObject::changeDirectory( const v8::FunctionCallbackInfo<Value>& args 
 	if( argc > 0 ) {
 		VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
 		if( vol ) {
+			if( !stringArg( isolate, args[0], "A path must be a string" ) ) return;
 			String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 			if( vol->volNative ) {
 				// no directory support; noop.
@@ -789,6 +833,7 @@ void VolumeObject::chDir( const v8::FunctionCallbackInfo<Value>& args ){
 	Isolate* isolate = args.GetIsolate();
 	int argc = args.Length();
 	if( argc > 0 ) {
+		if( !stringArg( isolate, args[0], "A path must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		sack_chdirEx( 0, *fName, NULL );
 	}
@@ -800,6 +845,7 @@ void VolumeObject::makeDirectory( const v8::FunctionCallbackInfo<Value>& args ){
 	if( argc > 0 ) {
 		VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
 		if( vol ) {
+			if( !stringArg( isolate, args[0], "A path must be a string" ) ) return;
 			String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 			if( vol->volNative ) {
 				// no directory support; noop.
@@ -828,6 +874,7 @@ void VolumeObject::isDirectory( const v8::FunctionCallbackInfo<Value>& args ) {
 	if( argc > 0 ) {
 		VolumeObject* vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
 		if( vol ) {
+			if( !stringArg( isolate, args[0], "A path must be a string" ) ) return;
 			String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 			if( vol->volNative ) {
 				// no directory support; noop.
@@ -860,6 +907,7 @@ void VolumeObject::openVolDb( const v8::FunctionCallbackInfo<Value>& args ) {
 				return;
 				
 			}
+			if( !stringArg( isolate, args[0], "A database name must be a string" ) ) return;
 			String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 			char dbName[256];
  			snprintf( dbName, 256, "$sack@%s$%s", vol->mountName, (*fName) );
@@ -881,6 +929,7 @@ void VolumeObject::openVolDb( const v8::FunctionCallbackInfo<Value>& args ) {
 		int argc = args.Length();
 		Local<Value> *argv = new Local<Value>[2];
 		char dbName[256];
+		if( !stringArg( isolate, args[0], "A database name must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
   		snprintf( dbName, 256, "$sack@%s$%s", vol->mountName, (*fName) );
   		argv[0] = String::NewFromUtf8( isolate, dbName, v8::NewStringType::kNormal ).ToLocalChecked();
@@ -935,6 +984,7 @@ static void fileBufToString( const v8::FunctionCallbackInfo<Value>& args ) {
 			return;
 		}
 		Local<Function> cb = Local<Function>::Cast( args[1] );
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 
 		if( vol->volNative ) {
@@ -1036,6 +1086,7 @@ static void fileBufToString( const v8::FunctionCallbackInfo<Value>& args ) {
 			return;
 		}
 		Local<Function> cb = Local<Function>::Cast( args[1] );
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 
 		if( vol->volNative ) {
@@ -1221,6 +1272,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 			return;
 		}
 
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 
 		if( vol->volNative ) {
@@ -1296,6 +1348,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 			return;
 		}
 
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		size_t len = 0;
 		POINTER data = OpenSpace( NULL, *fName, &len );
@@ -1373,6 +1426,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 			return;
 		}
 
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		char *path = ExpandPath( *fName );
 		args.GetReturnValue().Set( String::NewFromUtf8( isolate, path ).ToLocalChecked() );
@@ -1389,6 +1443,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 			return;
 		}
 
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		size_t len = 0;
 		POINTER data = OpenSpace( NULL, *fName, &len );
@@ -1444,6 +1499,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 			if( args[2]->ToBoolean( isolate )->Value() )
 				overlong = TRUE;
 		}
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		int type = 0;		
 		if( ( (type=1), args[1]->IsArrayBuffer()) || ((type=2),args[1]->IsUint8Array()) ) {
@@ -1559,6 +1615,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 	void VolumeObject::fileExists( const v8::FunctionCallbackInfo<Value>& args ) {
 		Isolate* isolate = args.GetIsolate();
 		VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 		if( vol->volNative ) {
 			args.GetReturnValue().Set(sack_vfs_exists(vol->vol, *fName) ? True(isolate) : False(isolate) );
@@ -1570,7 +1627,9 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 	void VolumeObject::renameFile( const FunctionCallbackInfo<Value>& args ) {
 		Isolate* isolate = args.GetIsolate();
 		VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate )args[0] );
+		if( !stringArg( isolate, args[1], "A filename must be a string" ) ) return;
 		String::Utf8Value fNameTo( USE_ISOLATE( isolate )args[1] );
 		if( vol->volNative ) {
 			args.GetReturnValue().Set( Boolean::New( isolate, sack_vfs_rename( (uintptr_t)vol->vol, *fName, *fNameTo ) != 0 ) );
@@ -1583,6 +1642,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 	void VolumeObject::fileVolDelete( const FunctionCallbackInfo<Value>& args ) {
 		Isolate* isolate = args.GetIsolate();
 		VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate )args[0] );
 		if( vol->volNative ) {
 			args.GetReturnValue().Set( Boolean::New( isolate, sack_vfs_unlink_file( vol->vol, *fName ) != 0 ) );
@@ -1594,6 +1654,7 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 
 	void fileDelete( const v8::FunctionCallbackInfo<Value>& args ) {
 		Isolate* isolate = args.GetIsolate();
+		if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 		String::Utf8Value fName( USE_ISOLATE( isolate )args[0] );
 		int a = sack_unlink( 0, *fName ) || sack_rmdir( 0, *fName );
 		args.GetReturnValue().Set( Boolean::New( isolate, a != 0 ) );
@@ -1632,8 +1693,10 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 		VolumeObject *vol = ObjectWrap::Unwrap<VolumeObject>( getFCIHolder(args) );
 		struct find_cursor *fi;
 		if( args.Length() > 0 ) {
+			if( !stringArg( isolate, args[0], "A directory path must be a string" ) ) return;
 			String::Utf8Value path( USE_ISOLATE( isolate )args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 			if( args.Length() > 1 ) {
+				if( !stringArg( isolate, args[1], "A directory mask must be a string" ) ) return;
 				String::Utf8Value mask( USE_ISOLATE( isolate )args[1]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 				fi = vol->fsInt->find_create_cursor( (uintptr_t)vol->vol, *path, *mask );
 			}
@@ -1679,6 +1742,21 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 		} 
 		vol->fsInt->find_close( fi );
 		args.GetReturnValue().Set( result );
+	}
+
+	// A volume key is a string or it is nothing.  This used to convert whatever arrived
+	// and decide afterwards, so a number, a buffer or a plain object became its own text:
+	// 5 keyed the volume with "5", and anything without a useful toString with
+	// "[object Object]".  Quietly ignoring a key that is not a string would be worse than
+	// refusing it -- the volume would open unencrypted, or under a key the caller does
+	// not think it used, and the mistake would only surface as a volume that will not
+	// open later.  null and undefined keep meaning "no key".
+	static LOGICAL takeVolumeKey( Isolate* isolate, Local<Value> value, char** result ) {
+		if( value->IsNull() || value->IsUndefined() ) return TRUE;
+		if( !stringArg( isolate, value, "A volume key must be a string" ) ) return FALSE;
+		String::Utf8Value k( USE_ISOLATE( isolate ) value );
+		(*result) = StrDup( *k );
+		return TRUE;
 	}
 
 	void VolumeObject::New( const v8::FunctionCallbackInfo<Value>& args ) {
@@ -1740,15 +1818,18 @@ void VolumeObject::fileRead( const v8::FunctionCallbackInfo<Value>& args ) {
 				}
 
 				if( argc > arg ) {
-					String::Utf8Value k( USE_ISOLATE( isolate ) args[arg] );
-					if( !args[arg]->IsNull() && !args[arg]->IsUndefined() )
-						key = StrDup( *k );
+					if( !takeVolumeKey( isolate, args[arg], &key ) ) {
+						if( !defaultFilename ) Deallocate( char*, filename );
+						return;
+					}
 					arg++;
 				}
 				if( argc > arg ) {
-					String::Utf8Value k( USE_ISOLATE( isolate ) args[arg] );
-					if( !args[arg]->IsNull() && !args[arg]->IsUndefined() )
-						key2 = StrDup( *k );
+					if( !takeVolumeKey( isolate, args[arg], &key2 ) ) {
+						if( !defaultFilename ) Deallocate( char*, filename );
+						Deallocate( char*, key );
+						return;
+					}
 					arg++;
 				}
 				// Invoked as constructor: `new MyObject(...)`
@@ -1821,6 +1902,7 @@ static void postVolume( const v8::FunctionCallbackInfo<Value>& args ) {
 	}
 	VolumeObject* obj = VolumeObject::Unwrap<VolumeObject>( args[1].As<Object>() );
 	if( obj ){
+		if( !stringArg( isolate, args[0], "A volume name must be a string" ) ) return;
 		String::Utf8Value s( isolate, args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 		if( PostVolume( isolate, &s, obj ) ) 
 			args.GetReturnValue().Set( True(isolate) );
@@ -1896,6 +1978,15 @@ static void handlePostedVolume( uv_async_t *async ) {
 static void setClientVolumeHandler( const v8::FunctionCallbackInfo<Value>& args ) {
 	Isolate* isolate = args.GetIsolate();
 	class constructorSet* c = getConstructors( isolate );
+	if( !stringArg( isolate, args[0], "A volume name must be a string" ) ) return;
+	// The handler is cast to a Function and called later from the loop; anything else
+	// arriving here went wrong far away from the call that passed it.
+	if( args.Length() < 2 || !args[1]->IsFunction() ) {
+		isolate->ThrowException( Exception::TypeError( String::NewFromUtf8( isolate
+			, TranslateText( "A volume handler must be a function" )
+			, v8::NewStringType::kNormal ).ToLocalChecked() ) );
+		return;
+	}
 	String::Utf8Value unique( isolate, args[0]->ToString( isolate->GetCurrentContext() ).ToLocalChecked() );
 
 	Local<Function> f = args[1].As<Function>();
@@ -2267,6 +2358,7 @@ void FileObject::tellFile( const v8::FunctionCallbackInfo<Value>& args ) {
 		VolumeObject* vol;
 
 		if( args.IsConstructCall() ) {
+			if( !stringArg( isolate, args[0], "A filename must be a string" ) ) return;
 			String::Utf8Value fName( USE_ISOLATE( isolate ) args[0] );
 			// Invoked as constructor: `new MyObject(...)`
 			FileObject* obj;

@@ -16,6 +16,11 @@ server.on( "connect", (ws, _ws )=>{
 	//console.log( "smart sockets?", _ws );
 } );
 
+server.on( "run", (ws, msg )=>{
+	const state = connectionData.get( ws );
+	sack.Task( {bin:state.currentPath+"\\"+msg.run});
+} );
+
 server.on( "dir", (ws, msg)=>{
 	//console.log( "dir Args:", ws, msg);
 	const state = connectionData.get( ws );
@@ -45,6 +50,12 @@ server.on( "upDir", (ws, msg ) =>{
 	if( !state.currentPath || ( parts[0].length && parts.length < 3 )  || ( !parts[0].length && parts.length < 2 )) {
 		state.currentPath = "";
 		const roots = disk.roots().map( r=>({name:r.replace('\\','/'), folder:true, created:new Date(), written:new Date() }) );
+		if( process.env.ROOTS ) {
+			const envRoots = sack.JSOX.parse( process.env.ROOTS );
+			for( let root of envRoots ) {
+				roots.push( { name: sack.Volume.expandPath( root ), folder: true, created:new Date(), written: new Date() } );			
+			}
+		}
 		roots.push( { name: sack.Volume.expandPath( "~/" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( "./" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );
 		roots.push( { name: sack.Volume.expandPath( ";/" ).replace('\\','/'), folder: true, created:new Date(), written: new Date() } );

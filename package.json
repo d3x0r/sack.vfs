@@ -19,7 +19,6 @@
   },
   "main": "vfs_module.cjs",
   "module": "vfs_module.mjs",
-  "vm": "vfs_ivm.mjs",
   "type": "commonjs",
   "_imports_comment": "Package-internal specifiers, for code under apps/ that needs the package root. A '#' specifier resolves against THIS package.json rather than by package name, so these files do not have to know whether they live in sack.vfs or @d3x0r/sack-gui -- which is what lets the two stay byte-identical and merge cleanly. Targets mirror 'exports' below; keep them in step. Node-only: browsers cannot resolve '#', so anything served to a browser must keep a real path.",
   "imports": {

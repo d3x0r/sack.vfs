@@ -770,6 +770,16 @@ static inline Local<Value> makeValue( struct jsox_value_container *val, struct r
 								val_temp = mapGetter->Call( revive->context, refObj, 1, args ).ToLocalChecked();
 								off_stack = TRUE;
 								LogObject( val_temp );
+								// An entry that isn't there yet is a reference forward, not a
+								// dead end -- the plain-object path below says the same thing by
+								// falling back to the container being filled.  Without this the
+								// undefined flowed out as the field's value and buildObject()
+								// stopped on it, so `map{a:ref["b"],b:{x:1}}` came back as an
+								// empty Map with "Reference failed to resolve?" on the console.
+								if( val_temp->IsUndefined() ) {
+									val_temp = revive->refObject;
+									off_stack = FALSE;
+								}
 							}
 							else {
 								Local<String> pathval = String::NewFromUtf8(revive->isolate
@@ -1729,6 +1739,37 @@ static void substituteDeferred( struct reviver_data* revive, Local<Value> node, 
 	Local<Object> o = node.As<Object>();
 	if( seen->Has( revive->context, o ).FromMaybe( false ) ) return;
 	if( seen->Add( revive->context, o ).IsEmpty() ) return;
+
+	// A Map's entries are not properties, so the property walk below went straight past
+	// them -- and `map`'s `from` handler stores a field with set(), which is exactly
+	// where a placeholder lands when a Map entry holds the reference.  `map{self:ref[]}`
+	// handed back the placeholder object itself (#30).  AsArray() is a snapshot
+	// (key, value, key, value, ...), so writing back while walking it is safe.
+	if( o->IsMap() ) {
+		Local<Map> m = o.As<Map>();
+		Local<Array> entries = m->AsArray();
+		uint32_t i, entryCount = entries->Length();
+		for( i = 0; ( i + 1 ) < entryCount; i += 2 ) {
+			MaybeLocal<Value> mEntryKey = entries->Get( revive->context, i );
+			MaybeLocal<Value> mEntryVal = entries->Get( revive->context, i + 1 );
+			if( mEntryKey.IsEmpty() || mEntryVal.IsEmpty() ) { revive->failed = TRUE; return; }
+			Local<Value> entryKey = mEntryKey.ToLocalChecked();
+			Local<Value> entryVal = mEntryVal.ToLocalChecked();
+			INDEX whichEntry = findPlaceholder( revive, entryVal );
+			if( whichEntry != INVALID_INDEX ) {
+				struct deferredRef* d = (struct deferredRef*)GetDataItem( &revive->pdlDeferred, whichEntry );
+				if( m->Set( revive->context, entryKey, d->resolved ).IsEmpty() ) { revive->failed = TRUE; return; }
+			}
+			else
+				substituteDeferred( revive, entryVal, seen );
+			// A Map key may be an object of its own -- `map{{a:1}:v}` -- holding a
+			// reference inside it.  A key that *is* a reference is not swapped here: a
+			// complex key never arrives as a placeholder, so that would be untested code
+			// standing in for a case that does not happen.
+			substituteDeferred( revive, entryKey, seen );
+		}
+		return;
+	}
 
 	MaybeLocal<Array> mKeys = o->GetOwnPropertyNames( revive->context );
 	if( mKeys.IsEmpty() ) return;

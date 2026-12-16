@@ -3,6 +3,7 @@
 import {JSOX} from "/node_modules/jsox/lib/jsox.mjs"
 import {Events} from "/events/events.mjs"
 import {System} from "./system.mjs"
+import {answerHeartbeat} from "/http-ws/heartbeat.mjs"
 
 
 
@@ -63,6 +64,21 @@ export class MySystem extends System {
 		// the first `tasks` message) has to get the same, or its status column
 		// stays blank until each task next changes
 		if( this.tasks ) for( const task of this.tasks ) task.state = taskState( task );
+		// Key the ids to this system, the way the master's page does for the
+		// list it loads.  The status handler finds a box's task through
+		// systemMap, so a page that did not do this itself - the trellis health
+		// page - answered every status from a box with "unknown task" and
+		// showed it at whatever state it had when it first reported.
+		this.#index();
+	}
+
+	// ids -> this system, for the status handler and getTaskInfo
+	#index() {
+		if( !this.tasks ) return;
+		for( const task of this.tasks ) {
+			config.local.tasks[task.id] = task;
+			config.local.systemMap[task.id] = this;
+		}
 	}
 
 	addTask( id, task ) {
@@ -73,8 +89,24 @@ export class MySystem extends System {
 		config.local.systemMap[id] = this;
 		super.addTask( id, task );
 	}
+	// The peer reported its list again: it reconnected, or its tasks changed.
+	// This used to only log, so the rows on the page stayed as they were when
+	// the box went away - a task caught mid-start showed Starting for ever and
+	// none of them showed as running, while pressing Start reached a task that
+	// had been up the whole time and answered "Already started".
 	updateTasks( tasks ) {
-		console.log( "This system has new tasks?", this, tasks )
+		const list = Array.isArray( tasks ) ? tasks : [];
+		for( const task of list ) task.state = taskState( task );
+		// ids that are not in the new list are gone; they resolve to this
+		// system through systemMap, so a control aimed at one would be sent to
+		// a task the peer no longer has
+		if( this.tasks ) for( const old of this.tasks ) {
+			if( list.find( task=>task.id === old.id ) ) continue;
+			delete config.local.tasks[old.id];
+			delete config.local.systemMap[old.id];
+		}
+		this.setTasks( list );
+		this.#index();
 	}
 }
 
@@ -234,16 +266,41 @@ export class Protocol extends Events {
 		to = to || location.protocol.replace( "http", "ws" )+"//"+location.host+"/";
 		const ws = new WebSocket( to, "tasks");
 		config.local.ws = this.ws = ws;
+		// a reconnect leaves the previous socket's watchdog armed
+		if( this.beat ) this.beat.stop();
+		// A page left open on a service manager that then went away (powered
+		// off, network pulled) never heard a close, so it sat showing the task
+		// list as it last was - the worst failure a health display has, because
+		// a frozen list reads as a healthy one.  The heartbeat ends that: the
+		// manager serves a ping, this answers it and watches for the next, and
+		// a ping that never comes closes the socket, which runs onclose below -
+		// reset the page and start reconnecting, as for a clean disconnect.
+		const beat = answerHeartbeat( { name: to
+		      , send: ( msg )=>ws.send( msg )
+		      , close: ( code, reason )=>{
+				try { ws.close( code, reason ); } catch( err ) {}
+				// a far end that is already gone never answers the close
+				// frame either, so do not wait to be told
+				if( ws.onclose ) ws.onclose();
+			}
+		      } );
+		this.beat = beat;
 		ws.onopen = ()=>{
 			// a key minted while the socket was down is presented now
 			this.#sendAuth();
 		};
 		ws.onmessage = function (evt) { 
 				const received_msg = evt.data; 
+			// the heartbeat is a bare string, not JSOX; answered here and it
+			// goes no further, so the parser never sees it
+			if( beat.receive( received_msg ) ) return;
 			processMessage( JSOX.parse( received_msg ) );
 		};
 		ws.onclose = function() { 
 			console.log( "Got a disconnect... should reconnect" );
+			// the dead path calls this itself, so make it the once it was
+			ws.onclose = null;
+			beat.stop();
 			config.local.reset();
 			setTimeout( ()=>protocol.connect( to ), 5000 );
 			// websocket is closed. 
@@ -434,26 +491,49 @@ export class Protocol extends Events {
 export const protocol = new Protocol();
 export default protocol;
 
-// Login.  The page does not know which provider its server has - the sideplayr
-// employee login, the d3x0r user database, or none - and it should not: the
-// server's login plugin serves /internal/requestService.js, a module with one
-// call, requestService( domain, service, cb ), that puts its own form over the
-// page and hands cb a token.  Domain and service are null here so the served
-// module fills in its own defaults; a page that wants a specific service names
-// it.  No plugin means a 404, which is the read-only "No User Server" page.
-//
-// The token's `svc.key` is what this page's own server can turn into a person;
-// see Protocol.connect(), which sends it as `auth` on the tasks socket.
-await import( "/internal/requestService.js" ).then( (module)=>{
-	module.requestService( null, null, (token)=>{
-		protocol.login( token );
-		return protocol.on( "login", token );
-	} );
-	return module;
-} ).catch( (err)=>{
-	console.log( "No login provider on this server (no /internal/requestService.js):", err.message || err );
-	setTimeout( ()=>{
-		protocol.on( "login", "No User Server" );
-	}, 25 );
-} );
+/*
+  Login.
 
+  The page does not know which provider its server has - the sideplayr employee
+  login, the d3x0r user database, or none - and it should not: the server's
+  login plugin serves /internal/requestService.js, a module with one call,
+  requestService( domain, service, cb ), that puts its own form over the page
+  and hands cb a token.  Domain and service are null here so the served module
+  fills in its own defaults; a page that wants a specific service names it.  No
+  plugin means a 404, which is the read-only "No User Server" page.
+
+  The token's `svc.key` is what this page's own server can turn into a person;
+  see Protocol.connect(), which sends it as `auth` on the tasks socket.
+
+  This is a CALL and not something importing this module does, because the form
+  it draws is the server's own HTML and this module is no longer only used by
+  this server's own pages: the Tessera Trellis health view imports it
+  cross-origin, and a trellis page with a foreign login box floating over it is
+  neither service's layout.  A page that already holds a credential calls
+  `protocol.login( token )` instead and never asks for the form - see
+  `hostedLogin` below, which this manager's own index.js calls.
+*/
+export function hostedLogin() {
+	return import( "/internal/requestService.js" ).then( (module)=>{
+		module.requestService( null, null, (token)=>{
+			protocol.login( token );
+			return protocol.on( "login", token );
+		} );
+		return module;
+	} ).catch( (err)=>{
+		console.log( "No login provider on this server (no /internal/requestService.js):", err.message || err );
+		setTimeout( ()=>{
+			protocol.on( "login", "No User Server" );
+		}, 25 );
+	} );
+}
+
+/*
+  Present a key this page got from somewhere else - a ticket another service
+  vouched for, say - rather than asking the server's provider for a form.  It
+  is the same `auth` either way; what differs is who collected it.
+*/
+export function loginWithKey( key ) {
+	if( !key ) return;
+	protocol.login( { svc: { key } } );
+}

@@ -183,6 +183,20 @@ function decodeRequestURI( uri ) {
 }
 
 
+/**
+ * What fileHeaders() is told about a file it is about to serve.
+ * `written` (Date) and `length` come from the directory entry, so a hook can
+ * build Last-Modified / ETag without reading the file.
+ */
+function fileInfo( filePath, contentType, url ) {
+	const slash = Math.max( filePath.lastIndexOf( "/" ), filePath.lastIndexOf( "\\" ) );
+	const entry = disk.dir( filePath.substring( 0, slash ) || ".", filePath.substring( slash + 1 ) )
+		.find( e=>!e.folder );
+	return { url, filePath, contentType
+	       , written: entry ? new Date( entry.written ) : null
+	       , length: entry ? entry.length : -1 };
+}
+
 //exports.getRequestHandler = getRequestHandler;
 export function getRequestHandler( serverOpts ) {
 	serverOpts = serverOpts || {};
@@ -235,6 +249,9 @@ export function getRequestHandler( serverOpts ) {
 		if( req.url.startsWith( "/common/" ) ) {
 			paths.push( commonPath );
 			req.url = req.url.replace("/common", "" );
+		} else if( req.url.startsWith( "/http-ws/" ) ) {
+			paths.push( "." );
+			req.url = req.url.replace("/http-ws", "" );
 		} else if( req.url.startsWith( "/node_modules/" ) && moduleAllowed( req.url ) ) {
 				if( npm_path instanceof Array ) paths.push( ...npm_path );
 				else paths.push( npm_path );
@@ -255,11 +272,18 @@ export function getRequestHandler( serverOpts ) {
 	   
 			const contentType = extMap[extname] || "text/plain";
 			if( disk.exists( filePath ) ) {
+				const headers = { 'Content-Type': contentType, 'Access-Control-Allow-Origin' : req.connection.headers.Origin };
+				if( contentEncoding ) headers['Content-Encoding']=contentEncoding;
+				// Let the application decide caching (and anything else) per file.
+				// The hook may add to or change `headers`; returning false means it
+				// answered the request itself (a 304, for instance) and the file is
+				// not read at all.
+				if( serverOpts.fileHeaders
+				   && serverOpts.fileHeaders( req, res, headers, fileInfo( filePath, contentType, req.url ) ) === false )
+					return true;
 				const fc = disk.read(filePath );
-	   
+
 				if( fc ) {
-					const headers = { 'Content-Type': contentType, 'Access-Control-Allow-Origin' : req.connection.headers.Origin };
-					if( contentEncoding ) headers['Content-Encoding']=contentEncoding;
 					res.writeHead(200, headers );
 					if( req.CGI && req.CGI['🔧'] ) {
 						const str = fc.toString();

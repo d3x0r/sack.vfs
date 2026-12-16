@@ -363,6 +363,8 @@ export class TaskInfoEditor extends Popup {
 		c.tooltip = "Wait until something accepts a connection on this port before starting anything that depends on this task; blank to skip the check";
 		c = new TextInput( this.readyGroup, task, "readyHost", "Probe host", false, false, false, "" );
 		c.tooltip = "Host to probe for that port (default localhost)";
+		c = new TextInput( this.readyGroup, task, "readyGreeting", "Wait for greeting (ms)", false, false, false, "" );
+		c.tooltip = "After connecting, also wait this long for the server to send something first (MySQL, SSH, SMTP do).  For a tunnel (ssh -L), whose local port accepts before the far end is reached.  Blank: a connect is enough";
 		c = new TextInput( this.readyGroup, task, "readyDelay", "Or after (ms)", false, false, false, "" );
 		c.tooltip = "With no port, wait this long after launching before this task counts as ready";
 		c = new TextInput( this.readyGroup, task, "readyTimeout", "Give up after (ms)", false, false, false, "" );

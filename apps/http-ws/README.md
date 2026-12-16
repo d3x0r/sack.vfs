@@ -32,6 +32,9 @@ More advanced configurations are possible, the server can specify multiple hosts
 their own certificates and keys.  The server will switch to use one that matches the server requested
 in the initial TLS request; otherwise the connection will be terminated.
 
+The default is to read this project's root directory + `certgen` + cert_chain.pem and rootkeynopass.prv. 
+Should go without saying this should only be done for local testing purposes.
+
 ## Usage
 
 
