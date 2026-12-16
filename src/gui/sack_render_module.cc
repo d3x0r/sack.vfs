@@ -12,7 +12,7 @@ extern "C" int webgpu_render_dispatch_mouse( int32_t x, int32_t y, uint32_t b );
 extern "C" int webgpu_render_dispatch_key( uint32_t key );
 
 extern "C" int webgpu_render_is_virtual( void *r );
-
+static void CPROC doLoseFocus(uintptr_t psv, PRENDERER gain);
 static uintptr_t CPROC doMouse( uintptr_t psv, int32_t x, int32_t y, uint32_t b );
 static int CPROC doKey( uintptr_t psv, uint32_t key );
 
@@ -1207,7 +1207,7 @@ extern "C" void webgpu_render_release_mouse( void );
 // The OS clears its button state then but sends no release, so a HUD drag or
 // capture in progress would still be latched when focus comes back; hand the
 // HUD a release, and drop the OS mouse ownership the drag took.
-static void CPROC doLoseFocus( uintptr_t psv, PRENDERER gain ) {
+void CPROC doLoseFocus( uintptr_t psv, PRENDERER gain ) {
 	RenderObject *r = (RenderObject *)psv;
 	if( !gain || r->closed || !r->has_webgpu_context ) return;
 	if( hudOwner == r ) {
