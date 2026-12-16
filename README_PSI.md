@@ -219,10 +219,28 @@ combination that gives both transparency and per-pixel click-through:
   layered window comes from `UpdateLayeredWindow`, which needs a CPU-side bitmap — a GPU swapchain
   cannot feed it, so the window renders opaque.
 
-Getting click-through on a GPU-composited window therefore needs real work: answering
-`WM_NCHITTEST` with `HTTRANSPARENT` from a readback of the surface alpha, or approximating the
-transparent regions with `SetWindowRgn`.  `DISPLAY_ATTRIBUTE_NO_MOUSE` passes *all* mouse input
-through and so is only useful for overlays that are never interactive.
+`WM_NCHITTEST` does not solve this, which is worth knowing before reaching for it.  Answering
+`HTTRANSPARENT` does keep the hit tests coming — the system re-tests on every mouse move even while
+you keep saying transparent — but the documented search only continues *"to underlying windows in
+the same thread"*.  Nothing in another process ever receives the click, so this gives click-through
+between sack's own same-thread windows and nothing else.
+
+The only documented route to per-pixel, cross-process click-through is a layered window, where
+*"hit testing of a layered window is based on the shape and transparency of the window"* — and
+per-pixel alpha there comes from `UpdateLayeredWindow`, which needs a CPU-side bitmap.  That is
+exactly what the old OpenGL path did: `PFD_DRAW_TO_BITMAP` when `bLayeredWindow` (opengl.c), pushed
+with `UpdateLayeredWindow` (vidlib.c), which is why transparency with click-through worked there and
+does not on the WebGPU path.
+
+So for a GPU-composited window the practical options are:
+
+- **`SetWindowRgn`** — genuinely shapes the window at the system level, so it works across
+  processes, and GPU presentation is kept.  Resolution is limited to the rectangle runs the region
+  is built from, so it is per-region rather than per-pixel.
+- **Layered + `UpdateLayeredWindow`** — exact per-pixel, but requires reading each frame back to a
+  CPU bitmap, abandoning direct GPU presentation.
+- **`DISPLAY_ATTRIBUTE_NO_MOUSE`** (`WS_EX_TRANSPARENT`) — passes *all* mouse input through, so it
+  is only useful for overlays that are never interactive.
 
 ## Frame Methods
 
