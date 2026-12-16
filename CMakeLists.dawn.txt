@@ -135,10 +135,27 @@ endif()
 	# (webgpu_dawn.lib out of build/Dawn/src/dawn/native/, webgpu/webgpu.h out
 	# of the Dawn checkout), and d3dcompiler_47.dll is not installed at all,
 	# which is why finalTarget copies it explicitly.
+	# CMAKE_VS_GLOBALS is a list, and a list reaches a sub-build through
+	# CMAKE_ARGS only if its separator survives the trip -- a bare ';' would be
+	# eaten as an argument boundary. LIST_SEPARATOR says which character to
+	# translate back into ';' on the far side.
+	LIST_SEPARATOR |
 	CMAKE_ARGS -DCMAKE_INSTALL_PREFIX:PATH=${MY_INSTALL_DIR}
 		${FORCE_CLANG}
 		-DCMAKE_BUILD_TYPE:STRING=${USE_CONFIGURATION}
 		-DCMAKE_CXX_FLAGS="-Wno-invalid-constexpr"
+		# Dawn had no compile parallelism at all, which is why it crawls.
+		#
+		# The /MP8 in CMakeLists.gui.txt never reaches here -- this sub-build
+		# gets its own CMAKE_CXX_FLAGS above, which replaces rather than
+		# extends. And /MP is cl.exe's flag; under the ClangCL toolset the
+		# equivalent is MSBuild's MultiToolTask, which batches the compile
+		# tasks of a project and runs them in parallel.
+		#
+		# EnforceProcessCountAcrossBuilds matters because this is msbuild
+		# invoked from inside msbuild: without it each nested instance sizes
+		# its own pool against the whole machine and they oversubscribe.
+		-DCMAKE_VS_GLOBALS=UseMultiToolTask=true|EnforceProcessCountAcrossBuilds=true
 	        -DDAWN_ENABLE_INSTALL=ON       # <--- REQUIRED for Dawn to install files
         	-DDAWN_FETCH_DEPENDENCIES=ON   # <--- REQUIRED to auto-download Tint/Abseil deps
 		#-DDAWN_SUPPORTS_DEPENDENCY_GTEST=OFF

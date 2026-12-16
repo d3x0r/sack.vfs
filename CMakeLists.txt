@@ -4,6 +4,23 @@ cmake_minimum_required(VERSION 3.21)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS On)
 
+# Compile several files of a project at once under the Visual Studio generator.
+#
+# /MP is set in CMakeLists.gui.txt, but /MP is cl.exe's flag and this builds
+# with the ClangCL toolset, where it does nothing. MSBuild's MultiToolTask is
+# the equivalent: it batches a project's compile tasks and runs them in
+# parallel, and it works for both toolsets.
+#
+# EnforceProcessCountAcrossBuilds keeps nested msbuild invocations -- the Dawn
+# and OpenXR sub-builds are msbuild run from inside msbuild -- from each sizing
+# a pool against the whole machine and oversubscribing it.
+#
+# Must be set before any target is created, hence up here. Ignored by every
+# non-VS generator, so the Ninja builds on Linux are unaffected.
+set( CMAKE_VS_GLOBALS
+	"UseMultiToolTask=true"
+	"EnforceProcessCountAcrossBuilds=true" )
+
 project( UnusedProjectName )
 
 ADD_DEFINITIONS( -DNODE_GYP_MODULE_NAME=sack_vfs )
