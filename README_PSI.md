@@ -242,6 +242,21 @@ So for a GPU-composited window the practical options are:
 - **`DISPLAY_ATTRIBUTE_NO_MOUSE`** (`WS_EX_TRANSPARENT`) — passes *all* mouse input through, so it
   is only useful for overlays that are never interactive.
 
+For a transparent, non-interactive overlay — a status display pinned to the desktop, say — the last
+of these is the whole job, and it needs none of the machinery above:
+
+```js
+const A = sack.Renderer.attributes;
+const r = new sack.Renderer( { title: "status", width: 800, height: 600,
+        flags: A.DISPLAY_ATTRIBUTE_NO_REDIRECT | A.DISPLAY_ATTRIBUTE_NO_MOUSE } );
+```
+
+`NO_MOUSE` is applied independently of the redirect/layered choice (vidlib.c), so the two combine:
+the window keeps direct GPU presentation and its transparency, and the whole window rect passes
+mouse through.  Verified on Windows — the resulting window has `exStyle` `0x200030`, i.e.
+`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`.  The window receives no mouse events at all while
+this is set, which is the trade: it is a display, not a UI.
+
 ## Frame Methods
 
 These are higher level interface that creates a frame with a caption using Renderer and Image methods underneath.  First, create a frame...

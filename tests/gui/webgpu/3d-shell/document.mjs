@@ -55,9 +55,22 @@ export  class threeSackRenderer extends sack.Renderer {
 		//console.log( "This window should be sized 800 600, and WS_EX_NOREDIRECTIONBITMAP", sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT.toString(16) );
 		const displayMonitor = sack.Task.getDisplays().device.find( d=>d.primary );
 		//console.log( displayMonitor );
+		// SACK_NO_MOUSE=1 ORs in DISPLAY_ATTRIBUTE_NO_MOUSE (WS_EX_TRANSPARENT)
+		// for a non-interactive overlay: the whole window passes mouse through
+		// to what is underneath, rather than per-pixel. vidlib applies this
+		// independently of the redirect/layered choice, so GPU presentation is
+		// kept. The window gets no mouse events at all while it is set.
+		const attrs = sack.Renderer.attributes;
+		const noMouse = process.env.SACK_NO_MOUSE;
+		let windowAttrs = attrs.DISPLAY_ATTRIBUTE_NO_REDIRECT;
+		if( noMouse && noMouse !== "0" )
+			windowAttrs |= attrs.DISPLAY_ATTRIBUTE_NO_MOUSE;
+		console.log( "[window] attributes = 0x" + windowAttrs.toString( 16 )
+			, ( windowAttrs & attrs.DISPLAY_ATTRIBUTE_NO_MOUSE )
+				? "(NO_REDIRECT|NO_MOUSE)" : "(NO_REDIRECT)" );
 		super( 'hello', displayMonitor.width/2 - (opts.width||800)/2
 				, displayMonitor.height/2 - (opts.height||600)/2, (opts.width||800), (opts.height||600), null
-				, sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT );
+				, windowAttrs );
 		window.setRenderer( this );
 
 	}
