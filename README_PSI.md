@@ -112,22 +112,117 @@ TItle is a text string set as the window's caption/title string.  X and Y contro
 W and H control the width and height of the window (-1, -1 uses a system default).  parent renderer is a renderer that this one is opened over.
 This should guarantee stacking order, and is semi-modal, that events will not be sent to the parent renderer while the child is open.
 
+The full positional form is `( title, x, y, width, height, parent, attributes )`.  Defaults are
+`x=0, y=0, width=1024, height=768, parent=null`, and `attributes` defaults to
+`DISPLAY_ATTRIBUTE_LAYERED`.
+
 Renderer can also be constructed with a single options-object argument: `new sack.Renderer({ title, x, y, width, height, flags, parent })` — equivalent to the positional form, just nicer to read.
+`flags` and `style` are accepted as aliases for the same attribute word; pick whichever reads
+better.  If the first argument is a non-string object this form is used and any further positional
+arguments are ignored.
 
 | Renderer Methods | Arguments | description |
 |----|----|----|
 | getImage | () | returns a sack.Image which is the surface of this renderer |
 | getContext | (typeString) | WebGPU context creation. `'webgpu'` returns a [GPUCanvasContext](#webgpu-surface-integration) for this renderer. Side-effect: flags the display image as a GPU final-render target and installs the [imglib-webgpu](src/gui/imglib-webgpu/README_PSI_webgpu.md) driver as the surface's reverse interface so subsequent draws (including text via the font cache) record into render bundles instead of mutating CPU pixmap memory. |
 | setDraw | ( callback ) | callback function is passed a sack.Image which can be drawn on.  Once this function returns, the content is updated to the display. |
-| setMouse | (callback) | callback function is passed an event object containing { x, y, b } which is the mouse event x, y position within the surface of this renderer, and the button events.  Button values are defined in  sack.button.[left/right/middle/scroll_down/scroll_up]. |
-| setKey | (callback) | callback function is passed an encoded integer value of the key.  (needs more work to improve interfacing) |
+| setMouse | (callback) | callback function is passed an event object containing { x, y, b } which is the mouse event x, y position within the surface of this renderer, and the button events.  Button values are defined in  sack.button.[left/right/middle/scroll_down/scroll_up].  This is the low-level single-callback form; for DOM-shaped events use `on("mousedown")` etc. below. |
+| setKey | (callback) | callback function is passed an encoded integer value of the key.  (needs more work to improve interfacing)  For DOM-shaped events use `on("keydown")`/`on("keyup")`. |
+| setTouch | (callback) | callback is passed an array of touch points for the surface. |
+| setPen | (callback) | callback is passed pen/stylus events; the event object carries a `pressure` field in addition to position. |
+| setPose | ( position[3] [, rotation[3] [, scale [, maxDistance]]] ) or ( null ) | Place this renderer's surface in 3D space as a virtual (in-world) panel — used for the WebGPU/XR panel path.  `rotation` defaults to `[0,0,0]` and `scale` to `1.0`.  A fourth argument sets the maximum interaction distance.  Pass `null` (or no arguments) to clear the pose and return the renderer to a flat host window.  Returns `true` on success. |
 | show | () | show the renderer.  This must be called before the window will be displayed. |
 | hide | () | hide the renderer.  Does not close the renderer, but stops showing it on the display. |
 | reveal | () | reveal the renderer.   Meant to be used after hide() to restore it to the screen.  (might also be show()? ). |
 | redraw | () | trigger an event to the renderer which will invoke the draw callback specified. |
 | update | () or (x, y, width, height ) | Specify the position of the display which is meant to be updated.  Can be used within the draw callback function for partial updates.  If no arguments are specified, full display is updated.|
 | close | () | Close the renderer.  Releases all resources for the renderer.  Ends event loop for display, so application can exit. |
-| on | ( event Name, callback ) | Set events by name, "draw", "mouse", "key" setting the specified event to the function specified. |
+| lockMouse | () | Capture the pointer to this renderer (pointer-lock); subsequent mouse events report `movementX`/`movementY` deltas rather than absolute motion.  `requestPointerLock()` in the DOM shim maps to this. |
+| unlockMouse | () | Release a pointer lock taken by `lockMouse()`. |
+| hideMouse | () | Hide the mouse cursor over this renderer. |
+| showMouse | () | Restore a cursor hidden by `hideMouse()`. |
+| on | ( eventName, callback ) | Add an event listener by name.  Accepts both the low-level single-slot names ("draw", "mouse", "touch", "pen", "key") and the DOM-shaped multi-listener names listed below. |
+| off | ( eventName [, callback] ) | Remove a listener added with `on()`, matching the same names. |
+
+### Events
+
+`on()`/`off()` accept two families of names.  The low-level names — `"draw"`, `"mouse"`,
+`"touch"`, `"pen"`, `"key"` — are the same single-callback slots as the matching `setX()` methods.
+The DOM-shaped names keep a list of listeners and are passed an event object modelled on the
+browser equivalent:
+
+| Event name | aliases | event object |
+|----|----|----|
+| `mousedown` | `mouseDown` | mouse event (below) |
+| `mouseup` | `mouseUp` | mouse event |
+| `mousemove` | `mouseMove` | mouse event |
+| `wheel` | `DOMMouseScroll`, `mousewheel` | mouse event, plus `deltaX`/`deltaY`/`deltaZ` and `deltaMode` (always `0` — pixels) |
+| `keydown` | `keyDown` | key event (below) |
+| `keyup` | `keyUp` | key event |
+
+Mouse events carry `type`, `clientX`/`clientY`, `offsetX`/`offsetY` (both equal to the position
+within this renderer's surface), `movementX`/`movementY`, `button`, `buttons`, and the
+`shiftKey`/`ctrlKey`/`altKey`/`metaKey` modifier flags.  `metaKey` is currently always `false`.
+
+Key events carry `type`, `keyCode` and `which` (Win32 VK numbers, per the DOM contract),
+`key` (the named key, or the typed text for printable keys), `code` (physical key position),
+`repeat`, and the same four modifier flags.  `metaKey` is always `false` here as well —
+`VK_LWIN`/`VK_RWIN` tracking is not yet wired up.  On Linux `keyCode` still needs a
+scancode→VK translation table, so it is only reliable on Windows at present.
+
+### Accessor properties
+
+| Property | description |
+|----|----|
+| width | Width of the renderer surface, in pixels.  Readable and writable. |
+| height | Height of the renderer surface, in pixels.  Readable and writable. |
+| size | Reads `{x, y, width, height}`; assigning takes `{width, height}` to resize without moving. |
+| position | Reads `{x, y, width, height}`; assigning takes `{x, y}` to move without resizing. |
+| layout | Reads `{x, y, width, height}`; assigning takes all four to move and resize in one step. |
+
+### Static members
+
+| Member | description |
+|----|----|
+| `sack.Renderer.is3D()` | Returns `true` when a 3D render interface is present in this build. |
+| `sack.Renderer.getDisplay( [monitorIndex] )` | Returns `{x, y, width, height}` for the given monitor, or the primary display when no index is given. |
+| `sack.Renderer.attributes` | Attribute constants to OR together for the constructor's `attributes`/`flags` argument (see below). |
+
+### Display attributes
+
+| Attribute | description |
+|----|----|
+| DISPLAY_ATTRIBUTE_LAYERED | `WS_EX_LAYERED` on Windows — the window is composited by the system rather than drawn directly. |
+| DISPLAY_ATTRIBUTE_NO_REDIRECT | `WS_EX_NOREDIRECTIONBITMAP` on Windows — no redirection surface, so a GPU swapchain presents straight to the window.  Required for the WebGPU/Dawn path.  On Linux this suppresses the redirect window that composite managers interfere with. |
+| DISPLAY_ATTRIBUTE_CHILD | Open as a child window of `parent`. |
+| DISPLAY_ATTRIBUTE_TOPMOST | Keep the window above other windows. |
+| DISPLAY_ATTRIBUTE_NO_MOUSE | `WS_EX_TRANSPARENT` — all mouse input passes through to whatever is underneath.  Whole-window, not per-pixel. |
+| DISPLAY_ATTRIBUTE_NO_AUTO_FOCUS | Do not take focus when the window is shown. |
+| PANEL_ATTRIBUTE_ALPHA | Surface keeps an alpha channel. |
+| PANEL_ATTRIBUTE_HOLEY | Surface may contain fully transparent regions. |
+| PANEL_ATTRIBUTE_EXCLUSIVE | Exclusive/fullscreen-style panel. |
+| PANEL_ATTRIBUTE_INTERNAL | Panel is internal (virtual), not a host OS window. |
+
+`DISPLAY_ATTRIBUTE_LAYERED` and `DISPLAY_ATTRIBUTE_NO_REDIRECT` are mutually exclusive in the
+window style, and `NO_REDIRECT` wins when both are set.
+
+#### Transparency and mouse hit-testing
+
+These two attributes trade off against each other on Windows, and there is currently no
+combination that gives both transparency and per-pixel click-through:
+
+- **`NO_REDIRECT`** gets you a transparent window — the swapchain presents premultiplied alpha
+  directly to the HWND — but hit-testing is done entirely by `WM_NCHITTEST`, which sack answers
+  with a flat `HTCLIENT`.  So the whole window rectangle swallows clicks regardless of what is
+  transparent, and regardless of which GPU backend (D3D12 or Vulkan) is in use.
+- **`LAYERED`** is the style for which DWM does alpha-based hit-testing, but per-pixel alpha on a
+  layered window comes from `UpdateLayeredWindow`, which needs a CPU-side bitmap — a GPU swapchain
+  cannot feed it, so the window renders opaque.
+
+Getting click-through on a GPU-composited window therefore needs real work: answering
+`WM_NCHITTEST` with `HTTRANSPARENT` from a readback of the surface alpha, or approximating the
+transparent regions with `SetWindowRgn`.  `DISPLAY_ATTRIBUTE_NO_MOUSE` passes *all* mouse input
+through and so is only useful for overlays that are never interactive.
 
 ## Frame Methods
 

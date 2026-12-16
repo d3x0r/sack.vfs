@@ -109,9 +109,26 @@ export  class threeSackRenderer extends sack.Renderer {
 
 
 		// this is just rendered 3d mode out - can use vulkan driver here.
-		return this.#configured || 
-			sack.gpu.requestAdapter({backendType:"vulkan"}).then( (adapter)=>{
-				//console.log( "Got back adapter:", adapter.info );
+		//
+		// Left unpinned so Dawn's own ranking picks (D3D12 here). Set
+		// SACK_GPU_BACKEND=vulkan (or d3d12) to force one, for comparing
+		// backend behaviour.
+		//
+		// Note this knob does NOT affect per-pixel mouse transparency -- that
+		// is a window-style question, not a backend one. The window is opened
+		// DISPLAY_ATTRIBUTE_NO_REDIRECT (below), and a WS_EX_NOREDIRECTIONBITMAP
+		// window is hit-tested purely by WM_NCHITTEST, which sack answers with a
+		// flat HTCLIENT -- so the whole window rect takes clicks on every
+		// backend. DWM only alpha-tests WS_EX_LAYERED windows, and per-pixel
+		// alpha there comes from UpdateLayeredWindow (a CPU bitmap), which a GPU
+		// swapchain cannot feed -- so LAYERED renders opaque instead. Getting
+		// click-through needs WM_NCHITTEST answered from a cached coverage mask.
+		// See README_PSI.md "Transparency and mouse hit-testing".
+		const gpuBackend = process.env.SACK_GPU_BACKEND;
+		return this.#configured ||
+			sack.gpu.requestAdapter( gpuBackend ? { backendType: gpuBackend } : {} ).then( (adapter)=>{
+				console.log( "[gpu] requested backend:", gpuBackend || "(default)",
+					"-> got:", adapter.info );
 				return adapter.requestDevice({
 				    //     requiredFeatures: [ 'shared-texture-memory-d3d12-resource' ],
 				    dawnToggles: { enabled: [ /*'allow_unsafe_apis' */   // this is for d3d12-resource enable
