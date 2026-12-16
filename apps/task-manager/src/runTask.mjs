@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 const JSOX=sack.JSOX
 const addr = "ws://localhost:" + (process.env.PORT || 8089);
 console.log( "Connect to addr:", addr );

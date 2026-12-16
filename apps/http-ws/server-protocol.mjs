@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 import {openServer} from "./server.mjs"
 import {Events} from "../events/events.mjs";
 const JSOX = sack.JSOX;

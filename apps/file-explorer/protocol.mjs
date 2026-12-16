@@ -1,6 +1,6 @@
 
 import {Protocol} from "../http-ws/server-protocol.mjs"
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 const JSOX = sack.JSOX;
 
 export class ExplorerProtocol extends Protocol {

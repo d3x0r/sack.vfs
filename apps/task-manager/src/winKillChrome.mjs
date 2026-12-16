@@ -1,6 +1,6 @@
 
-import {sack} from "sack.vfs"
-import {isTopLevel} from "sack.vfs/isTopLevel"
+import {sack} from "#sack"
+import {isTopLevel} from "#sack/isTopLevel"
 
 //WMIC path win32_process where "name like '%cmd%'" get Caption,Processid,Commandline
 let done = null;

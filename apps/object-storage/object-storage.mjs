@@ -1,6 +1,6 @@
 
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 //console.log( "sack?", sack );
 import {ObjectStore} from "./object-storage-data.mjs"
 import {StoredObject} from "./object-storage-object.mjs"

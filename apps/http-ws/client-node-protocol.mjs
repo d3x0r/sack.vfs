@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 import {Events} from "../events/events.mjs"
 const JSOX = sack.JSOX;
 

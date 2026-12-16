@@ -5,7 +5,7 @@
 //   like parse the creates statement... 
 //     or query information schema?
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 
 class Db2 extends sack.Sqlite {
 	

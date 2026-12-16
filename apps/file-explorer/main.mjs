@@ -1,4 +1,4 @@
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 const disk = sack.Volume();
 
 import {ExplorerProtocol} from "./protocol.mjs"

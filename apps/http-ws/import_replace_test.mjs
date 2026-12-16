@@ -1,6 +1,6 @@
 import "./banana.mjs"
 
-const str = 'import {sack} from "sack.vfs" \n\
+const str = 'import {sack} from "#sack" \n\
 import {local} from "./test.js"  \n\
 import {another} from "/node_modules/something"  \n\
 import * as foo from "../banana"  \n\

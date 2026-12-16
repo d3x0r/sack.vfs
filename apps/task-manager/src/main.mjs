@@ -9,11 +9,11 @@ const parentRoot = (process.platform==="win32"?"":'/')+tmpPath.slice(0,-2).join(
 
 import {System} from "../ui/system.mjs"
 import {local} from "./local.mjs"
-import {isTopLevel} from "sack.vfs/isTopLevel" 
-import {Events} from "sack.vfs/Events2" 
+import {isTopLevel} from "#sack/isTopLevel" 
+import {Events} from "#sack/Events2" 
 
 import os from "os";
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 const disk = sack.Volume();
 const JSOX = sack.JSOX;
 

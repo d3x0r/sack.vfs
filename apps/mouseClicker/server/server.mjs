@@ -1,5 +1,5 @@
 import {openServer} from "../../http-ws/server.mjs"
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 
 sack.Systray.set( "mouseClicker.ico", ()=>{
 	console.log( "Launch browser(double click)" );

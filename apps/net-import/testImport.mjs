@@ -1,5 +1,5 @@
 
-import {netImport} from "sack.vfs/net-import"
+import {netImport} from "#sack/net-import"
 
 const file = netImport( "http://localhost:4334/test.js" );
 

@@ -1,4 +1,4 @@
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 
 
 export function getRoot( min ) {

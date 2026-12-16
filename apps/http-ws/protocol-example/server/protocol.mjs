@@ -1,5 +1,5 @@
 
-import {Protocol as Protocol_ } from "sack.vfs/protocol"
+import {Protocol as Protocol_ } from "#sack/protocol"
 
 class Protocol extends Protocol_ {
 

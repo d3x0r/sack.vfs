@@ -1,9 +1,9 @@
 
 import config from "../config.jsox"
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 const disk = sack.Volume();
-import {openServer} from "sack.vfs/apps/http-ws"
+import {openServer} from "#sack/apps/http-ws"
 import {protocol} from "./protocol.mjs"
 
 

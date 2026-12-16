@@ -11,7 +11,7 @@
 // usage: node ssh-relay.mjs [config.json]
 //   (defaults to ssh-relay.config.json next to this script; see ssh-relay.config.example.json)
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 const disk = sack.Volume();
 
 const pwdBare = process.cwd();

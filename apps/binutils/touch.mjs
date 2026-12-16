@@ -4,7 +4,7 @@ if( !process.argv[2] ) {
         process.exit(1);
 }
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 const disk = new sack.Volume();
 
 disk.File( process.argv[2] );

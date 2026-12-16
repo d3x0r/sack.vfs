@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 
 console.log( "buttons?", sack.Mouse.buttons );
 const keys = sack.Keyboard( keyEvents );

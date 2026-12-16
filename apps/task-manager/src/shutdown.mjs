@@ -25,7 +25,7 @@
     --port=N     defaults to $PORT, then 8089
     --host=NAME  defaults to $SHUTDOWN_HOST, then localhost
 */
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 const JSOX = sack.JSOX;
 
 const args = process.argv.slice( 2 );

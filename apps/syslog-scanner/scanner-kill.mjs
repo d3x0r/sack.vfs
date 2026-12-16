@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 
 const nodeTasks = sack.Task.getProcessList( "node" );
 for( let task of nodeTasks ) {	

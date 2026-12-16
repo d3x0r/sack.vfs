@@ -1,4 +1,4 @@
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 import {openServer} from "./server.mjs"
 
 const servePort = Number(process.env.PORT) || (process.argv.length > 2?Number(process.argv[2]) : 8080);

@@ -1,6 +1,6 @@
 
-import {sack} from "sack.vfs"
-import {Protocol} from "sack.vfs/protocol"
+import {sack} from "#sack"
+import {Protocol} from "#sack/protocol"
 
 class Summoner extends Protocol {
 	constructor() {

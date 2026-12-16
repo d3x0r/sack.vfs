@@ -1,4 +1,4 @@
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 
 function stop() {
 	const ws = sack.WebSocket.Client( "ws://localhost:" + (process.env.PORT || 8089), "tasks" );

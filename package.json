@@ -21,6 +21,43 @@
   "module": "vfs_module.mjs",
   "vm": "vfs_ivm.mjs",
   "type": "commonjs",
+  "_imports_comment": "Package-internal specifiers, for code under apps/ that needs the package root. A '#' specifier resolves against THIS package.json rather than by package name, so these files do not have to know whether they live in sack.vfs or @d3x0r/sack-gui -- which is what lets the two stay byte-identical and merge cleanly. Targets mirror 'exports' below; keep them in step. Node-only: browsers cannot resolve '#', so anything served to a browser must keep a real path.",
+  "imports": {
+    "#sack": {
+      "require": "./vfs_module.cjs",
+      "import": "./vfs_module.mjs"
+    },
+    "#sack/import": {
+      "default": "./import.mjs"
+    },
+    "#sack/import.mjs": {
+      "default": "./import.mjs"
+    },
+    "#sack/protocol": {
+      "import": "./apps/http-ws/server-protocol.mjs"
+    },
+    "#sack/client-protocol": {
+      "require": "./apps/http-ws/client-node-protocol.js",
+      "import": "./apps/http-ws/client-node-protocol.mjs"
+    },
+    "#sack/apps/http-ws": {
+      "require": "./apps/http-ws/server.js",
+      "import": "./apps/http-ws/server.mjs"
+    },
+    "#sack/net-import": {
+      "require": "./apps/net-import/net-import.js",
+      "import": "./apps/net-import/net-import.mjs"
+    },
+    "#sack/dbUtil": {
+      "import": "./apps/dbUtil/db.mjs"
+    },
+    "#sack/Events2": {
+      "import": "./apps/events/events2.mjs"
+    },
+    "#sack/isTopLevel": {
+      "import": "./apps/isTopLevel/isTopLevel.mjs"
+    }
+  },
   "exports": {
     ".": {
       "require": "./vfs_module.cjs",

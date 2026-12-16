@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 
 const keys = sack.Keyboard( keyEvents );
 

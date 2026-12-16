@@ -1,7 +1,7 @@
 
 import {local} from "./local.mjs"
-import {sack} from "sack.vfs"
-import {Events} from "sack.vfs/Events2"
+import {sack} from "#sack"
+import {Events} from "#sack/Events2"
 import path from "path"
 import fs from "fs"
 const JSOX = sack.JSOX;

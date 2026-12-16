@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 
 const mouse = sack.Mouse( mouseEvent );
 const keyboard = sack.Keyboard( keyEvents );

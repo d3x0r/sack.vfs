@@ -1,7 +1,7 @@
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 
-import dbUtil from "sack.vfs/dbUtil";
+import dbUtil from "#sack/dbUtil";
 console.log( "dbUtil:", dbUtil );
 
 const db = sack.Sqlite( "mysql" );

@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs" 
+import {sack} from "#sack" 
 
 export function listOptions( path ) {
 	if( !path ) path = "";

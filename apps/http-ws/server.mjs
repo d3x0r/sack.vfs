@@ -2,7 +2,7 @@
 //const sack = require( "sack.vfs" );
 //const path = require( "path" );
 
-import {sack} from "sack.vfs";
+import {sack} from "#sack";
 import {Events} from "../events/events.mjs";
 import {uExpress} from "./uexpress.mjs";
 //import path from "path";

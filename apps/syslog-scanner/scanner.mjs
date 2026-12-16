@@ -1,5 +1,5 @@
 
-import {sack} from "sack.vfs"
+import {sack} from "#sack"
 import {addSettings, subnetOf, recentBans} from "./subnet.mjs"
 
 

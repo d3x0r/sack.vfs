@@ -1,4 +1,4 @@
-import {Protocol} from "sack.vfs/client-protocol"
+import {Protocol} from "#sack/client-protocol"
 
 export class Invoker extends Protocol {
 	constructor( cmd ) {
