@@ -67,8 +67,11 @@ export  class threeSackRenderer extends sack.Renderer {
 		// default); needed to test anything about the DComp-composited path.
 		if( process.env.SACK_NO_REDIRECT === "1" )
 			windowAttrs |= attrs.DISPLAY_ATTRIBUTE_NO_REDIRECT;
-		if( noMouse && noMouse !== "0" )
+		else
+			windowAttrs |= attrs.DISPLAY_ATTRIBUTE_LAYERED;  // the default might not be set...
+		if( noMouse && noMouse !== "0" ) {
 			windowAttrs |= attrs.DISPLAY_ATTRIBUTE_NO_MOUSE;
+		}
 		console.log( "[window] attributes = 0x" + windowAttrs.toString( 16 ), "("
 			+ ( Object.keys( attrs ).filter( k=>windowAttrs & attrs[k] )
 				.map( k=>k.replace(/^(DISPLAY|PANEL)_ATTRIBUTE_/,"") ).join("|") || "none" )
