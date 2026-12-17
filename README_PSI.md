@@ -242,20 +242,17 @@ So for a GPU-composited window the practical options are:
 - **`DISPLAY_ATTRIBUTE_NO_MOUSE`** (`WS_EX_TRANSPARENT`) — passes *all* mouse input through, so it
   is only useful for overlays that are never interactive.
 
-For a transparent, non-interactive overlay — a status display pinned to the desktop, say — the last
-of these is the whole job, and it needs none of the machinery above:
+`NO_MOUSE` does **not** combine usefully with `NO_REDIRECT`, which is worth stating because the
+style word makes it look as though it should.  The two flags are applied independently in vidlib, so
+`NO_REDIRECT | NO_MOUSE` does produce a window with `exStyle` `0x200030`
+(`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`) — but the window still takes clicks.
+`WS_EX_TRANSPARENT`'s mouse pass-through is a *layered-window* behaviour, as both MSDN and
+`vidstruc.h` say (*"when used with bLayeredWindow"*); on a non-layered window the style only affects
+paint order.
 
-```js
-const A = sack.Renderer.attributes;
-const r = new sack.Renderer( { title: "status", width: 800, height: 600,
-        flags: A.DISPLAY_ATTRIBUTE_NO_REDIRECT | A.DISPLAY_ATTRIBUTE_NO_MOUSE } );
-```
-
-`NO_MOUSE` is applied independently of the redirect/layered choice (vidlib.c), so the two combine:
-the window keeps direct GPU presentation and its transparency, and the whole window rect passes
-mouse through.  Verified on Windows — the resulting window has `exStyle` `0x200030`, i.e.
-`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`.  The window receives no mouse events at all while
-this is set, which is the trade: it is a display, not a UI.
+What `NO_MOUSE` does do unconditionally is suppress sack's cursor-*restore* path (vidlib.c), so the
+cursor vanishes over the window while clicks continue to land on it — the worst of both.  Use
+`NO_MOUSE` only together with `DISPLAY_ATTRIBUTE_LAYERED`.
 
 ## Frame Methods
 

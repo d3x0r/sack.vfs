@@ -62,12 +62,17 @@ export  class threeSackRenderer extends sack.Renderer {
 		// kept. The window gets no mouse events at all while it is set.
 		const attrs = sack.Renderer.attributes;
 		const noMouse = process.env.SACK_NO_MOUSE;
-		let windowAttrs = attrs.DISPLAY_ATTRIBUTE_NO_REDIRECT;
+		let windowAttrs = 0;//attrs.DISPLAY_ATTRIBUTE_NO_REDIRECT;
+		// SACK_NO_REDIRECT=1 puts NO_REDIRECT back (the line above is off by
+		// default); needed to test anything about the DComp-composited path.
+		if( process.env.SACK_NO_REDIRECT === "1" )
+			windowAttrs |= attrs.DISPLAY_ATTRIBUTE_NO_REDIRECT;
 		if( noMouse && noMouse !== "0" )
 			windowAttrs |= attrs.DISPLAY_ATTRIBUTE_NO_MOUSE;
-		console.log( "[window] attributes = 0x" + windowAttrs.toString( 16 )
-			, ( windowAttrs & attrs.DISPLAY_ATTRIBUTE_NO_MOUSE )
-				? "(NO_REDIRECT|NO_MOUSE)" : "(NO_REDIRECT)" );
+		console.log( "[window] attributes = 0x" + windowAttrs.toString( 16 ), "("
+			+ ( Object.keys( attrs ).filter( k=>windowAttrs & attrs[k] )
+				.map( k=>k.replace(/^(DISPLAY|PANEL)_ATTRIBUTE_/,"") ).join("|") || "none" )
+			+ ")" );
 		super( 'hello', displayMonitor.width/2 - (opts.width||800)/2
 				, displayMonitor.height/2 - (opts.height||600)/2, (opts.width||800), (opts.height||600), null
 				, windowAttrs );
