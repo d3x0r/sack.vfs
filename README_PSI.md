@@ -208,51 +208,67 @@ window style, and `NO_REDIRECT` wins when both are set.
 
 #### Transparency and mouse hit-testing
 
-These two attributes trade off against each other on Windows, and there is currently no
-combination that gives both transparency and per-pixel click-through:
+A transparent window on Windows gets its mouse behaviour from the *window style*, not from the
+renderer or the GPU backend, and the GPU-presented path has three working modes:
 
-- **`NO_REDIRECT`** gets you a transparent window — the swapchain presents premultiplied alpha
-  directly to the HWND — but hit-testing is done entirely by `WM_NCHITTEST`, which sack answers
-  with a flat `HTCLIENT`.  So the whole window rectangle swallows clicks regardless of what is
-  transparent, and regardless of which GPU backend (D3D12 or Vulkan) is in use.
-- **`LAYERED`** is the style for which DWM does alpha-based hit-testing, but per-pixel alpha on a
-  layered window comes from `UpdateLayeredWindow`, which needs a CPU-side bitmap — a GPU swapchain
-  cannot feed it, so the window renders opaque.
+| Mode | Mouse behaviour |
+|----|----|
+| `LAYERED` | No mouse input at all, and `WM_NCHITTEST` never fires.  Clicks reach whatever is behind, including other processes. |
+| `NO_REDIRECT`, answering `HTNOWHERE` for `bNoMouse` | No mouse input and no activation, so the window sinks behind others instead of coming forward — but clicks do *not* reach what is behind it. |
+| `NO_REDIRECT` (plain) | All mouse input, across the whole window rectangle, whatever is transparent. |
 
-`WM_NCHITTEST` does not solve this, which is worth knowing before reaching for it.  Answering
-`HTTRANSPARENT` does keep the hit tests coming — the system re-tests on every mouse move even while
-you keep saying transparent — but the documented search only continues *"to underlying windows in
-the same thread"*.  Nothing in another process ever receives the click, so this gives click-through
-between sack's own same-thread windows and nothing else.
+Per-pixel click-through is not among them.  Why, and what it would take, is worth writing down
+because several plausible-looking routes do not work.
 
-The only documented route to per-pixel, cross-process click-through is a layered window, where
-*"hit testing of a layered window is based on the shape and transparency of the window"* — and
-per-pixel alpha there comes from `UpdateLayeredWindow`, which needs a CPU-side bitmap.  That is
-exactly what the old OpenGL path did: `PFD_DRAW_TO_BITMAP` when `bLayeredWindow` (opengl.c), pushed
-with `UpdateLayeredWindow` (vidlib.c), which is why transparency with click-through worked there and
-does not on the WebGPU path.
+**How a layered window is hit-tested.**  DWM resolves a layered window's hit-testing from the
+*layered surface's* alpha, and it does so before the window is ever sent `WM_NCHITTEST` — so the
+absence of that message under `LAYERED` is not a failure, it is the system reporting that it already
+decided.  On the GPU path it decides "pass through" everywhere, because content is presented through
+the swapchain (or a DirectComposition visual) and never reaches `UpdateLayeredWindow`, leaving that
+surface empty and its alpha zero throughout.
 
-So for a GPU-composited window the practical options are:
+So the per-pixel mechanism is real and already running — it is simply hit-testing an empty mask.
+Nothing needs inventing; the only missing ingredient is getting alpha into that surface, and there
+are two ways:
 
-- **`SetWindowRgn`** — genuinely shapes the window at the system level, so it works across
-  processes, and GPU presentation is kept.  Resolution is limited to the rectangle runs the region
-  is built from, so it is per-region rather than per-pixel.
-- **Layered + `UpdateLayeredWindow`** — exact per-pixel, but requires reading each frame back to a
-  CPU bitmap, abandoning direct GPU presentation.
-- **`DISPLAY_ATTRIBUTE_NO_MOUSE`** (`WS_EX_TRANSPARENT`) — passes *all* mouse input through, so it
-  is only useful for overlays that are never interactive.
+- **One window.**  `UpdateLayeredWindow` carries content *and* alpha together, so the bitmap has to
+  be the full-size rendered frame read back from the GPU each time it changes.  This is what the old
+  OpenGL path did — `PFD_DRAW_TO_BITMAP` when `bLayeredWindow` (opengl.c), pushed with
+  `UpdateLayeredWindow` (vidlib.c) — which is why transparency with click-through worked there.  It
+  costs direct GPU presentation, and a downscaled readback does not help, since the bitmap is what
+  the user sees.
+- **Two windows.**  A GPU content window with a layered window above it carrying only a hit mask:
+  alpha 1 where solid (about 0.4% opaque, effectively invisible), 0 elsewhere.  Here a downscaled
+  readback *is* enough, because the mask's resolution is a hit-testing question rather than a visual
+  one.  The cost is plumbing — keeping z-order, position and size in step, and forwarding the events
+  the mask window does catch down to the content window.
 
-`NO_MOUSE` does **not** combine usefully with `NO_REDIRECT`, which is worth stating because the
-style word makes it look as though it should.  The two flags are applied independently in vidlib, so
-`NO_REDIRECT | NO_MOUSE` does produce a window with `exStyle` `0x200030`
-(`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`) — but the window still takes clicks.
-`WS_EX_TRANSPARENT`'s mouse pass-through is a *layered-window* behaviour, as both MSDN and
-`vidstruc.h` say (*"when used with bLayeredWindow"*); on a non-layered window the style only affects
-paint order.
+**Note that 2D needs none of this.**  A pure-PSI surface already has its alpha in CPU memory, so
+`LAYERED` plus `UpdateLayeredWindow` gives per-pixel transparency and per-pixel hit-testing with no
+readback at all.  Only GPU-rendered content has the problem, which is likely why desktop
+applications that do this convincingly tend to be 2D.
 
-What `NO_MOUSE` does do unconditionally is suppress sack's cursor-*restore* path (vidlib.c), so the
-cursor vanishes over the window while clicks continue to land on it — the worst of both.  Use
-`NO_MOUSE` only together with `DISPLAY_ATTRIBUTE_LAYERED`.
+**Dead ends, so they are not re-tried:**
+
+- **`NO_MOUSE` without `LAYERED`.**  The flags are applied independently in vidlib, so
+  `NO_REDIRECT | NO_MOUSE` really does produce `exStyle` `0x200030`
+  (`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT`) — and the window still takes clicks.
+  `WS_EX_TRANSPARENT`'s pass-through is a layered-window behaviour, as both MSDN and `vidstruc.h`
+  say (*"when used with bLayeredWindow"*); on a non-layered window the style only affects paint
+  order.  What `NO_MOUSE` does do regardless is suppress sack's cursor-*restore* path (vidlib.c), so
+  the cursor vanishes while clicks keep landing.
+- **`WM_NCHITTEST` returning `HTTRANSPARENT`.**  The hit tests do keep arriving — the system
+  re-tests on every mouse move even while the answer stays transparent — but the documented search
+  continues only *"to underlying windows in the same thread"*.  No other process ever sees the
+  click, so this gives click-through between sack's own same-thread windows and nothing else.
+- **`SetWindowRgn`** is not disproven, but is untested beyond the fact that the system accepts a
+  region on a `NO_REDIRECT` window.  It would work across processes and keep GPU presentation, but it
+  clips rendering as well as hit-testing, so a coarse region shows a coarse visible edge unless it
+  is dilated outward; and changing the region of a large window every frame has its own cost.
+
+One configuration trap: whether a window actually becomes layered also depends on the stored
+`use layered windows` option, which drives `bLayeredWindowDefault` and has defaulted to 0 — so a
+window can fail to be layered even where the code looks as though it asked for it.
 
 ## Frame Methods
 
