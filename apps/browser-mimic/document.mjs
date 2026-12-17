@@ -18,6 +18,8 @@ const document = {
 	createElement( type ) {
 		console.log( "create a:", type );
 		if( type === "canvas" ) {
+			let attributes = sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT;
+			//attributes = sack.Renderer.attributes.DISPLAY_ATTRIBUTE_LAYERED | sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_MOUSE;
 			const canvas = {
 				requestPointerLock() {
 					r.lockMouse();
@@ -27,7 +29,7 @@ const document = {
 					r.unlockMouse();
 					r.showMouse();
 				},
-				r: sack.Renderer( "Hello World", -1, -1, 1600, 800, null, sack.Renderer.attributes.DISPLAY_ATTRIBUTE_NO_REDIRECT ),
+				r: sack.Renderer( "Hello World", -1, -1, 1600, 800, null, attributes ),
 				get width() { return canvas.r.width },
 				set width(val) { r.width = val },
 				get height() { return canvas.r.height },
