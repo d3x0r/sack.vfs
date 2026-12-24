@@ -28,7 +28,12 @@ describe('Basic parsing', function () {
 			expect(o).to.equal(123);
 		});
 		it('Decimal with bad character', function () {
-			expect( parse( "12\u{10FFFF}" ) ).to.equal(12 );
+			// Upstream's own expectation: json6.js refuses a character outside the BMP
+			// inside a number.  This copy had been edited to expect 12 instead, matching a
+			// C parser that quietly ended the number and dropped the rest of the text.
+			expect(function () {
+				parse( "12\u{10FFFF}" );
+			}).to.throw(Error, /fault while parsing number/);
 		});
 		it('Decimal with separators', function () {
 			const o = parse( "123_456_789" );

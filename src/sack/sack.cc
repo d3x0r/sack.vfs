@@ -72318,7 +72318,13 @@ int json6_parse_add_data( struct json_parse_state *state
 									break;
 								}
 								else {
-									if( state->parse_context == CONTEXT_UNKNOWN ) {
+									// Whether a stray character ends the number quietly or faults turns on
+									// whether more text is still coming, not on where in the document the number
+									// sits -- the rule json6.js and jsox.mjs both use.  Keyed to the context
+									// instead, a trailing letter at the top level just finished the value and the
+									// rest of the text was dropped without a word: `14g` returned 14 and `.05x23`
+									// returned 0.05, where both JS parsers fault.
+									if( !state->complete_at_end ) {
 										(*output->pos) = 0;
 										break;
 									}
@@ -75928,8 +75934,13 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 									break;
 								}
 								// same terminator set as jsox.mjs: whitespace, comment starters, and
-								// anything that begins or ends another token.
-								if( c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+								// anything that begins or ends another token.  Anything outside Latin-1 ends it
+								// as well, which is how jsox.mjs opens its own collector: a number is written in
+								// ASCII, so whatever that character is it belongs to the token after this one --
+								// `12<U+10FFFF>` is 12 followed by that character, not a malformed number.  JSON6
+								// differs here and faults on it, as json6.js does.
+								if( c >= 256
+									|| c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 /*ZWNBS*/
 /*LS*/
 									|| c == 0xFEFF || c == 0x2028 || c == 0x2029
@@ -75954,7 +75965,16 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 									break;
 								}
 								else {
-									if( state->parse_context == JSOX_CONTEXT_UNKNOWN ) {
+									// Whether a stray character ends the number quietly or faults turns on
+									// whether more text is still coming, not on where in the document the number
+									// sits -- the rule json6.js and jsox.mjs both use.  Keyed to the context
+									// instead, a trailing letter at the top level just finished the value and the
+									// rest of the text was dropped without a word: `14g` returned 14 and `.05x23`
+									// returned 0.05, where both JS parsers fault.  A caller that never sets the
+									// flag -- the node addon's one-shot JSOX.parse among them -- is still lenient
+									// here; making it say so turns on the rest of complete_at_end too, which that
+									// parser is not ready for (an unterminated string, a top-level class name).
+									if( !state->complete_at_end ) {
 										(*output->pos) = 0;
 										break;
 									}
