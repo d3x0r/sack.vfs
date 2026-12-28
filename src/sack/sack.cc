@@ -75187,6 +75187,16 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 							//state->parse_context = JSOX_CONTEXT_CLASS_FIELD;
 							state->word = JSOX_WORD_POS_RESET;
 						}
+						else if( state->current_class && state->current_class->fields ) {
+							// An empty position still takes up its field.  The index only moved when a
+							// value was pushed, so a gap merely skipped the comma and every value after it
+							// slid one name to the left: `rec{a,b}rec{,5}` gave {a:5} where jsox.mjs gives
+							// {b:5}.  This is the form the stringifier writes for a field with no value, so
+							// without it that text could not be read back at all.  A value landing past the
+							// end of the definition is still caught where it is pushed, so `rec{a,b}rec{,,5}`
+							// faults as it does there.
+							state->current_class_item++;
+						}
 					}
 					else if( state->objectContext == JSOX_OBJECT_CONTEXT_CLASS_FIELD ) {
 						if( state->current_class ) {

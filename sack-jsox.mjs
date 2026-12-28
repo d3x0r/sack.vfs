@@ -38,6 +38,13 @@ let commonClasses = [];
 // prototype).  First write wins, as find() did.
 let commonClassesByProto = new Map();
 let commonClassesByTag = new Map();
+// How deep the value writer is into the document.  The class definitions go in front of
+// the one value the document is, and that was decided by `key===""`, which is just as
+// true of a real empty string key: an object under one carried a second copy of every
+// definition and the text would not parse back.  Kept out here rather than in
+// stringify_() so that a re-entrant stringify() -- what a custom toJSOX does -- still
+// finds it non-zero and leaves the shared state alone.
+let depth = 0;
 
 function indexCommonClass( cls ) {
 	if( cls.proto && !commonClassesByProto.has( cls.proto ) ) commonClassesByProto.set( cls.proto, cls );
@@ -206,7 +213,11 @@ function initPrototypes()
 	} );
 	fromProtoTypes.set("map", {
 		protoCon: Map.prototype.constructor, cb:function(field, val) {
-			if (!field) return this;
+			// The end of the entries is signalled by no field at all, which is not the same
+			// as a field that is empty: `map{"":2}` took the empty key for the final call, so
+			// the entry was dropped and `map{a:1,"":2}` came back holding only `a`.  A plain
+			// object has never had trouble with `{"":2}`.
+			if( field === undefined ) return this;
 			this.set( field,val );
 	} } );
 	
@@ -574,9 +585,14 @@ sack.JSOX.stringifier = function() {
 		const r  = str( asField, {[asField]:object} );
 
 		sack.JSOX.stringifierActive = stringifier_;
-		commonClasses.length = 0;
-		commonClassesByProto = new Map();
-		commonClassesByTag = new Map();
+		// depth is back to zero by the time the outermost str() returns, so a nested
+		// stringify() -- one a custom toJSOX made -- no longer throws away the classes the
+		// walk around it is still writing against.
+		if( !depth ) {
+			commonClasses.length = 0;
+			commonClassesByProto = new Map();
+			commonClassesByTag = new Map();
+		}
 		if( !(path.length = encoding.length = pathBase ) ){
 			fieldMap = new WeakMap();
 		}else{
@@ -601,9 +617,19 @@ sack.JSOX.stringifier = function() {
 			const mapToObject_ = mapToJSOX.cb;		 
 			arrayToJSOX.cb = doArrayToJSOX;
 			mapToJSOX.cb = mapToObject;
-			const v = str_(key,holder);
-			arrayToJSOX.cb = doArrayToJSOX_;
-			mapToJSOX.cb = mapToObject_;
+			// see the note on `depth` above: this is what tells the document's own value
+			// apart from a value under a real empty string key.  The restores below had no
+			// protection against a throw from str_(), and now neither does the count, so
+			// both are in a finally.
+			depth++;
+			let v;
+			try {
+				v = str_(key,holder);
+			} finally {
+				depth--;
+				arrayToJSOX.cb = doArrayToJSOX_;
+				mapToJSOX.cb = mapToObject_;
+			}
 			return v;
 
 			function doArrayToJSOX() {
@@ -783,7 +809,7 @@ sack.JSOX.stringifier = function() {
 					{
 						let c = '';
 						//console.log( "outputting string result:", value, c );
-						if( key==="" ) {
+						if( key==="" && depth===1 ) {
 							c = classes.map( cls=> cls.name+"{"+cls.fields.join(",")+"}" ).join(gap?"\n":"")+(gap?"\n":"")
 								|| commonClasses.map( cls=> cls.name+"{"+cls.fields.join(",")+"}" ).join(gap?"\n":"")+(gap?"\n":"");
 						}
@@ -844,6 +870,14 @@ sack.JSOX.stringifier = function() {
 												? ": "
 												: ":"
 										) + v);
+								} else if( partialClass ) {
+									// A class-matched object writes its values by position, so a field with
+									// no value still has to take up its place.  Left out, every value after
+									// it slid one name to the left: `{id:undefined,name:"a",z:1}` came back
+									// as `{id:"a",name:1}`.  An empty position is what the parser reads for
+									// that -- `user{,a,1}` gives `{name:"a",z:1}` -- and it goes out only
+									// where a class is matched, so a plain object still drops the field.
+									partial.push("");
 								}
 							}
 						}
@@ -855,7 +889,30 @@ sack.JSOX.stringifier = function() {
 						// Otherwise, iterate through all of the keys in the object.
 						partialClass = matchObject( value );
 						var keys = [];
-						_DEBUG_STRINGIFY && console.log( "is something in something?", k, value );
+						if( partialClass ) {
+							// An own key the class does not list cannot be written by position at
+							// all: it used to go out among the rest, leaving the reader to fault
+							// ("class field has no matching field definitions") or, with a listed
+							// field missing as well, to mis-name everything in silence.  Whatever
+							// its prototype says, that object is not of this shape, so it is
+							// written as a plain object instead: the class name is lost, the fields
+							// and the document are not.
+							for (k in value) {
+								if( ignoreNonEnumerable
+									&& !Object.prototype.propertyIsEnumerable.call( value, k ) ) continue;
+								if( !Object.prototype.hasOwnProperty.call( value, k ) ) continue;
+								if( !partialClass.fields.includes( k ) ) { partialClass = null; break; }
+							}
+						}
+						// A class-matched object is written against the class's field list, not its
+						// own keys.  Matching by prototype says nothing about which fields an
+						// instance actually has, so going by its own keys made a missing one simply
+						// vanish and slid every value after it one name to the left: `delete u.id`
+						// wrote `user{a,2}`, read back as `{id:"a",name:2}`.  Tag matching goes by
+						// the key list itself and normalizes it the same way defineClass() does, so
+						// for those this is the same list in the same order as before.
+						if( partialClass ) keys = partialClass.fields.slice();
+						else
 						for (k in value) {
 							_DEBUG_STRINGIFY && console.log( "Ya...", k );
 							if( ignoreNonEnumerable )
@@ -866,10 +923,7 @@ sack.JSOX.stringifier = function() {
 
 							// sort properties into keys.
 							if (Object.prototype.hasOwnProperty.call(value, k)) {
-								// A class-matched object emits its values positionally against
-								// the class's normalized field list, so its keys must stay
-								// sorted even when the caller asked for insertion order.
-								if( !sortFields && !partialClass ) { keys.push(k); continue; }
+								if( !sortFields ) { keys.push(k); continue; }
 								var n;
 								for( n = 0; n < keys.length; n++ )
 									if( keys[n] > k ) {
@@ -882,7 +936,9 @@ sack.JSOX.stringifier = function() {
 						}
 						_DEBUG_STRINGIFY && console.log( "Expanding object keys:", v, keys );
 						for(let k of keys ) {
-							if (Object.prototype.hasOwnProperty.call(value, k)) {
+							// keys came from the class above, so a field the object lacks is still
+							// written -- str() gives undefined for it and an empty position goes out.
+							if (partialClass || Object.prototype.hasOwnProperty.call(value, k)) {
 								path[thisNodeNameIndex] = k;
 								encoding[thisNodeNameIndex] = value;
 								v = str(k, value);
@@ -895,6 +951,9 @@ sack.JSOX.stringifier = function() {
 												? ": "
 												: ":"
 										) + v);
+								} else if( partialClass ) {
+									// the empty position; see the note in the replacer loop above
+									partial.push("");
 								}
 							}
 						}
@@ -908,7 +967,7 @@ sack.JSOX.stringifier = function() {
 					_DEBUG_STRINGIFY && console.log( "partial:", partial, protoConverter )
 					{
 						let c;
-						if( key==="" )
+						if( key==="" && depth===1 )
 							c = classes.map( cls=> cls.name+"{"+cls.fields.join(",")+"}" ).join(gap?"\n":"")+(gap?"\n":"")
 								|| commonClasses.map( cls=> cls.name+"{"+cls.fields.join(",")+"}" ).join(gap?"\n":"")+(gap?"\n":"");
 						else
