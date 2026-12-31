@@ -13,6 +13,8 @@ static Local<Value> makeValue( struct jsox_value_container *val, struct reviver_
 static LOGICAL isStillOpen( struct reviver_data* revive, Local<Value> obj );
 static Local<Value> deferReference( struct reviver_data* revive, PNVDATALIST path );
 static Local<Value> resolveDeferredRefs( struct reviver_data* revive, Local<Value> root );
+static LOGICAL getRefField( struct reviver_data* revive, Local<Object> o, Local<String> key
+	, struct jsox_value_container* pathVal, Local<Value>* out );
 static Local<Value> ParseJSOX( const char *utf8String, size_t len, struct reviver_data *revive, struct jsox_parse_state *state );
 
 #if defined( JSOX_USE_TIMING )
@@ -809,9 +811,10 @@ static inline Local<Value> makeValue( struct jsox_value_container *val, struct r
 											val_temp = member->object;
 											off_stack = FALSE;
 										} else {
-											if( refObj->Has( revive->context, pathval ).ToChecked() ) {
+											if( getRefField( revive, refObj, pathval, pathVal, &val_temp ) ) {
 												off_stack = TRUE; // probably was offstack too
-												val_temp = refObj->Get( revive->context, pathval ).ToLocalChecked();
+											} else if( revive->failed ) {
+												return Undefined( revive->isolate );
 											} else {
 
 												revive->isolate->ThrowException( Exception::TypeError(
@@ -827,12 +830,13 @@ static inline Local<Value> makeValue( struct jsox_value_container *val, struct r
 									// no stack at all means nothing is open above us, which is the
 									// same situation as having walked past its top.
 									if( !revive->reviveStack || idx >= revive->reviveStack->Top || (off_stack) /*|| ( member->object != refObj )*/ ) {
-										if( refObj->Has( revive->context, pathval ).ToChecked() ) {
+										if( getRefField( revive, refObj, pathval, pathVal, &val_temp ) ) {
 #ifdef DEBUG_REFERENCE_FOLLOW
 											lprintf ( "object already has path, use that." );
 #endif
-											val_temp = refObj->Get( revive->context, pathval ).ToLocalChecked();
 											off_stack = TRUE;
+										} else if( revive->failed ) {
+											return Undefined( revive->isolate );
 										} else {
 #ifdef DEBUG_REFERENCE_FOLLOW
 											lprintf( "This fell off the stack, am assuming it's the current reference object..." );
@@ -1617,6 +1621,34 @@ static void buildObject( PNVDATALIST msg_data, Local<Object> o, struct reviver_d
 // and the revive may hand back a different object entirely.  Those get a placeholder
 // and are settled here, after the root's identity is final.
 
+// Read one named step of a reference path.  FALSE means the path has nothing there;
+// revive->failed is also set if reading it threw.
+//
+// The path came out of the document, so it must not lead out of the document's own data:
+// `{a:{},b:ref["a","constructor","prototype"]}` used to hand back the live
+// Object.prototype, and whoever wrote into `b` wrote into every object there is.  A
+// document's own field of any name is data.  What is inherited is refused when it is one
+// of the two names that lead to a prototype, or a function (`ref["a","push"]`).  Other
+// inherited names still resolve, because a class may keep a field behind an accessor on
+// its prototype, and stringify() writes references through those.
+static LOGICAL getRefField( struct reviver_data* revive, Local<Object> o, Local<String> key
+	, struct jsox_value_container* pathVal, Local<Value>* out ) {
+	if( !o->Has( revive->context, key ).FromMaybe( false ) ) return FALSE;
+	const bool own = o->HasOwnProperty( revive->context, key ).FromMaybe( false );
+	if( !own
+	    && ( ( pathVal->stringLen == 9 && MemCmp( pathVal->string, "__proto__", 9 ) == 0 )
+	      || ( pathVal->stringLen == 11 && MemCmp( pathVal->string, "constructor", 11 ) == 0 ) ) )
+		return FALSE;
+	Local<Value> v;
+	if( !o->Get( revive->context, key ).ToLocal( &v ) ) {
+		revive->failed = TRUE; // an accessor threw; its exception is already pending.
+		return FALSE;
+	}
+	if( !own && v->IsFunction() ) return FALSE;
+	*out = v;
+	return TRUE;
+}
+
 // Is this value one of the containers currently being filled?  That is the accumulator
 // being filled right now, plus every enclosing container saved on the revive stack,
 // plus the root -- which is never a stack entry, because nothing is pushed for it.
@@ -1709,11 +1741,13 @@ static Local<Value> resolveDeferredOne( struct reviver_data* revive, Local<Value
 				next = getter.As<Function>()->Call( revive->context, o, 1, args );
 			}
 			else {
-				if( !o->Has( revive->context, key ).FromMaybe( false ) ) {
-					failReference( revive, "bad path specified with reference" );
+				Local<Value> field;
+				if( !getRefField( revive, o, key, pathVal, &field ) ) {
+					if( !revive->failed )
+						failReference( revive, "bad path specified with reference" );
 					return Undefined( revive->isolate );
 				}
-				next = o->Get( revive->context, key );
+				next = field;
 			}
 		}
 		if( next.IsEmpty() ) {
