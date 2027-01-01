@@ -70314,6 +70314,19 @@ int json_parse_add_data( struct json_parse_state *state
 				}
 				if( state->parse_context == CONTEXT_IN_OBJECT )
 				{
+					// A field name here is a quoted string -- `{a:1}` faults on the 'a' -- but a
+					// colon with nothing at all in front of it was taken for a field whose name was
+					// never set.  A null name is how an element with no name of its own is marked,
+					// so the value went in under the element index instead: `{:1}` came back as
+					// {"0":1} and `{:1,:2}` as two keys, where JSON.parse() rejects both.  A quoted
+					// empty name is a real name and still reads as `{"":1}`.
+					if( !state->val.string ) {
+						state->status = FALSE;
+						if( !state->pvtError ) state->pvtError = VarTextCreate();
+						vtprintf( state->pvtError, "fault while parsing; object field name is missing; '%c' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+							, c, state->n, state->line, state->col );
+						break;
+					}
 					if( state->val.name ) {
 						lprintf( "two names single value?" );
 					}
@@ -70631,7 +70644,7 @@ int json_parse_add_data( struct json_parse_state *state
 								else {
 									state->status = FALSE;
 									if( !state->pvtError ) state->pvtError = VarTextCreate();
-									vtprintf( state->pvtError, "fault wile parsing; '%c' unexpected at %" _size_f, c, state->n );
+									vtprintf( state->pvtError, "fault while parsing; '%c' unexpected at %" _size_f, c, state->n );
 									break;
 								}
 							}
@@ -70645,7 +70658,7 @@ int json_parse_add_data( struct json_parse_state *state
 								else {
 									state->status = FALSE;
 									if( !state->pvtError ) state->pvtError = VarTextCreate();
-									vtprintf( state->pvtError, "fault wile parsing; '%c' unexpected at %" _size_f "  %" _size_f ":%" _size_f, c, state->n, state->line, state->col );
+									vtprintf( state->pvtError, "fault while parsing; '%c' unexpected at %" _size_f "  %" _size_f ":%" _size_f, c, state->n, state->line, state->col );
 									break;
 								}
 							}
@@ -70653,7 +70666,7 @@ int json_parse_add_data( struct json_parse_state *state
 								if( !state->exponent ) {
 									state->status = FALSE;
 									if( !state->pvtError ) state->pvtError = VarTextCreate();
-									vtprintf( state->pvtError, "fault wile parsing; '%c' unexpected at %" _size_f "  %" _size_f ":%" _size_f, c, state->n, state->line, state->col );
+									vtprintf( state->pvtError, "fault while parsing; '%c' unexpected at %" _size_f "  %" _size_f ":%" _size_f, c, state->n, state->line, state->col );
 									break;
 								}
 								else {
@@ -74337,7 +74350,8 @@ int recoverIdent( struct jsox_parse_state *state, struct jsox_output_buffer* out
 			// A number, BigInt or date puts the delimiter back and completes itself first,
 			// writing its nul and setting stringLen; the delimiter is then read again and
 			// arrives here with output->pos past that nul.  Measuring again counted it, so
-			// every numeric key came through one byte long -- `{1:2}` keyed on "1			// `map{1:x}` likewise, which no lookup with "1" can ever match.  The same move
+			// every numeric key came through one byte long -- `{1:2}` keyed on "1\0" and
+			// `map{1:x}` likewise, which no lookup with "1" can ever match.  The same move
 			// is made where ']' closes an array; see the note there.
 			if( !( output->pos > state->val.string && output->pos[-1] == 0 ) ) {
 				state->val.value_type = JSOX_VALUE_STRING;
@@ -74959,6 +74973,17 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 						break;
 					}
 					state->word = JSOX_WORD_POS_RESET;
+					// No field name was gathered at all: `{:1}`.  A null name is how an element with
+					// no name of its own is marked, so the value came back under the element index --
+					// `{:1}` was {"0":1} where jsox.js gives {"":1}, and `{:1,:2}` was two keys rather
+					// than one.  An unquoted name is ordinary here, so an absent one is the empty
+					// identifier rather than a fault; it is still a name, so give it a terminator of
+					// its own to point at.  Same fix as json6_parser.c.
+					if( !state->val.string ) {
+						state->val.string = output->pos;
+						state->val.stringLen = 0;
+						(*output->pos++) = 0;
+					}
 					state->val.name = state->val.string;
 					state->val.nameLen = state->val.stringLen;
 					// tell the consumer whether that name is a field name or the text of an
@@ -75172,7 +75197,8 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 							// here counted that nul as part of the text, so the text came out one
 							// byte too long.  Nothing noticed for a number, which is consumed as
 							// result_n/result_d, but a BigInt is handed to the consumer as text:
-							// the node addon compiled "5n							// MaybeLocal back, and `[5n]` aborted the process in
+							// the node addon compiled "5n\0" as script source, got an empty
+							// MaybeLocal back, and `[5n]` aborted the process in
 							// ToLocalChecked().  `[5n,6]` was fine, since only the value that
 							// closes the array comes through here.  Only a value still being
 							// gathered when ']' arrived needs its length taken here.
