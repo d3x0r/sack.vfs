@@ -1,4 +1,5 @@
 'use strict';
+const { expect } = require( 'chai' );
 const sack = require( "../.." );
 const JSON6 = sack.JSON6;
 

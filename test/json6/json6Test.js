@@ -1,4 +1,5 @@
 'use strict';
+const { expect } = require( 'chai' );
 const sack = require( "../.." );
 const JSON6 = sack.JSON6;
 const parse = JSON6.parse;
@@ -28,9 +29,6 @@ describe('Basic parsing', function () {
 			expect(o).to.equal(123);
 		});
 		it('Decimal with bad character', function () {
-			// Upstream's own expectation: json6.js refuses a character outside the BMP
-			// inside a number.  This copy had been edited to expect 12 instead, matching a
-			// C parser that quietly ended the number and dropped the rest of the text.
 			expect(function () {
 				parse( "12\u{10FFFF}" );
 			}).to.throw(Error, /fault while parsing number/);
@@ -41,22 +39,6 @@ describe('Basic parsing', function () {
 			expect(o).to.equal(123456789);
 		});
 		it('Leading plain zero octals treated as decimals', function () {
-			const o = parse( "0123" );
-			const withinArr = parse( "[0123]" );
-			const withinObj = parse( "{a: 0123}" );
-			const negO = parse( "-0123" );
-			const negWithinArr = parse( "[-0123]" );
-			const negWithinObj = parse( "{a: -0123}" );
-			//console.log( "0123 is", o, typeof o );
-			expect(o).to.equal(123);
-			expect(withinArr).to.deep.equal([123]);
-			expect(withinObj).to.deep.equal({a: 123});
-			expect(negO).to.equal(-123);
-			expect(negWithinArr).to.deep.equal([-123]);
-			expect(negWithinObj).to.deep.equal({a: -123});
-		});
-
-		it('Ignores treating plain zero octals as decimals', function () {
 			const o = parse( "0123" );
 			const withinArr = parse( "[0123]" );
 			const withinObj = parse( "{a: 0123}" );
@@ -149,10 +131,14 @@ describe('Basic parsing', function () {
 				parse( "/* *" );
 			}).to.throw(Error);
 		});
-		it('Should not err (will warn) with comment begun at end', function () {
-			const o = parse( "//" );
-			//console.log( "o is", o, typeof o );
-			expect(o).to.equal(undefined);
+		it('Should accept a // comment that ends the document after a value', function () {
+			expect( parse( "1 //" ) ).to.equal( 1 );
+			expect( parse( "1 // comment" ) ).to.equal( 1 );
+		});
+		it('Should throw when a // comment is the whole document (no value)', function () {
+			expect(function () {
+				parse( "//" );
+			}).to.throw(Error, /No value found/);
 		});
 		it('Should throw with incomplete comment with 2 asterisks', function () {
 			expect(function () {
@@ -165,9 +151,13 @@ describe('Basic parsing', function () {
 			}).to.throw(Error);
 		});
 		it('Should handle comment', function () {
-			const o = parse( "/**/" );
-			//console.log( "o is", o, typeof o );
-			expect(o).to.equal(undefined);
+			expect( parse( "/**/ 1" ) ).to.equal( 1 );
+			expect( parse( "1 /**/" ) ).to.equal( 1 );
+		});
+		it('Should throw when a block comment is the whole document (no value)', function () {
+			expect(function () {
+				parse( "/**/" );
+			}).to.throw(Error, /No value found/);
 		});
 	});
 	describe('Other', function () {
@@ -324,10 +314,11 @@ describe('Basic parsing', function () {
 
 describe('Parsing with reviver', function () {
 	it('With simple reviver', function () {
+		/** @type {unknown[]} */
 		const results = [];
 		const o = parse( "{\"a\":{\"b\":{\"c\":{\"d\":123}, e:456}, f:789}, g: 987}", function (a, b) {
 			results.push([a, b]);
-			//console.log( a, b ); 
+			//console.log( a, b );
 			return b;
 		} );
 		//console.log( "o is", JSON.stringify( o ) );
@@ -347,6 +338,7 @@ describe('Parsing with reviver', function () {
 		]);
 	});
 	it('Reviver which deletes', function () {
+		/** @type {unknown[]} */
 		const results = [];
 		// Add temporarily to prototype to check coverage of
 		//   `hasOwnProperty` filter

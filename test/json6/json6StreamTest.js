@@ -1,9 +1,11 @@
 'use strict';
+const { expect } = require( 'chai' );
 const sack = require( "../.." );
 const JSON6 = sack.JSON6;
 
 describe('Stream testing', function () {
 	it('Receives various values via `write`', function () {
+		/** @type {unknown[]} */
 		let results = [];
 		const parser = JSON6.begin(function (obj) {
 			//console.log( "Got value:", typeof obj, ":", obj );
@@ -64,6 +66,7 @@ describe('Stream testing', function () {
 
 		parser.reset();
 		parser.write( '1_234 0x55_33_22_11 0x1234 ' );
+		console.log( "RESULTS:", results );
 		expect(results).to.deep.equal([
 			1234,
 			1429414417,
@@ -74,11 +77,12 @@ describe('Stream testing', function () {
 		parser.write();
 
 		parser.write( '{a:123');
-		try {
+
+		expect( function() {
 			parser.write();
-		}catch(err ) {
-			parser.reset();
-		}
+		} ) .to.throw(Error );
+
+		parser.reset();
 
 		parser.write( '{a:"String');
 		parser.write( 'split Buffer"}' );
@@ -97,17 +101,16 @@ describe('Stream testing', function () {
 
 		// this is a test to trigger coverage.
 		results = [];
-		try {
+		expect( function() {
 			parser.write( '{ this is an error' );
-		} catch( err ){
-			// Ignore
-		}
-		try {
+		} ).to.throw( Error );
+
+		expect( function() {
 			parser.write( '} 0 ' );
-		} catch( err ) {
-			//console.log( "This is still failed?", err );
-		}
+		} ).to.throw( Error );
+
 		parser.reset( );
 		parser.write( '"OK"' );
+		expect(results).to.deep.equal(["OK"]);
 	});
 });

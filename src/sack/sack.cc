@@ -40735,7 +40735,6 @@ PROCREG_PROC( LOGICAL, RegisterFunctionExx )( PCLASSROOT root
 {
 	if( root || name_class )
 	{
-//Allocate( sizeof( NAME ) );
 		PNAME newname = GetFromSet( NAME, &l.NameSet );
 		TEXTCHAR strippedargs[256];
 		CTEXTSTR func_name = real_name?real_name:public_name;
@@ -41997,7 +41996,9 @@ void ReadConfiguration( void )
 			{
 				success = ProcessConfigurationFile( pch, l.config_filename, 0 );
 				if( !success )
-					lprintf( "Failed to open custom interface configuration file:%s", l.config_filename );
+					if( l.flags.bTraceInterfaceLoading )lprintf( "Failed to open custom interface configuration file:%s", l.config_filename );
+//
+					else;
 				else
 					l.flags.bInterfacesLoaded = 1;
 				DestroyConfigurationHandler( pch );
@@ -42372,7 +42373,6 @@ public ref class ProcReg
 	{
 		if( name_class )
 		{
-//Allocate( sizeof( NAME ) );
 			PNAME newname = GetFromSet( NAME, &l.NameSet );
 			TEXTCHAR strippedargs[256];
 			pin_ptr<const WCHAR> tmp2 = PtrToStringChars(name_class);
@@ -70486,7 +70486,7 @@ int json_parse_add_data( struct json_parse_state *state
 					state->status = FALSE;
 					if( !state->pvtError ) state->pvtError = VarTextCreate();
 	// fault
-					vtprintf( state->pvtError, "fault while parsing; whitespace unexpected at %" _size_f "  %" _size_f ":%" _size_f, state->n );
+					vtprintf( state->pvtError, "fault while parsing; whitespace unexpected at %" _size_f "  %" _size_f ":%" _size_f, state->n, state->line, state->col );
 					// skip whitespace
 					//n++;
 					//lprintf( "whitespace skip..." );
@@ -71413,6 +71413,12 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 			case 'f':
 				( *mOut++ ) = '\f';
 				break;
+			case 'v':
+				// JSON6 allows \v, as json6.js does.  With no case of its own it fell to the
+				// default below and came back as the letter `v`, so "\v" was "v" rather than
+				// U+000B -- quietly, since an unknown escape is supposed to drop the backslash.
+				( *mOut++ ) = '\v';
+				break;
 			case '0':
 				// \0 is NUL.  Legacy octal escapes are not supported: \1..\9 reach the
 				// default below and emit the digit itself, so "\012" is NUL then "12".
@@ -71989,7 +71995,7 @@ int json6_parse_add_data( struct json_parse_state *state
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
 	// fault
-						vtprintf( state->pvtError, "fault while parsing; whitespace unexpected at %" _size_f "  %" _size_f ":%" _size_f, state->n );
+						vtprintf( state->pvtError, "fault while parsing; whitespace unexpected at %" _size_f "  %" _size_f ":%" _size_f, state->n, state->line, state->col );
 					}
 					// skip whitespace
 					//n++;

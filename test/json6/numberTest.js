@@ -1,17 +1,14 @@
 'use strict';
+const { expect } = require( 'chai' );
 const sack = require( "../.." );
-const JSON6 = sack.JSON6;
-// Upstream JSON6 writes these as `const JSON = require( '..' )`, shadowing the global so
-// that every `JSON.parse` in the file is JSON6's.  This copy renamed the import and left
-// the call sites, so the whole file was testing V8's own JSON.parse -- which of course
-// rejects `.123`, `+.123` and `0x1f`, the very extensions these cases exist to cover.
+const JSON = sack.JSON6;
 
 describe('Numbers', function () {
 	it('Decimal', function () {
 		const n = .123;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '.123' );
+		const result = JSON.parse( '.123' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
@@ -20,7 +17,7 @@ describe('Numbers', function () {
 		const n = +.123;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '+.123' );
+		const result = JSON.parse( '+.123' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
@@ -30,7 +27,7 @@ describe('Numbers', function () {
 		const n = -.123;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '-.123' );
+		const result = JSON.parse( '-.123' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
@@ -40,7 +37,7 @@ describe('Numbers', function () {
 		const n = .123e3;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '.123e3' );
+		const result = JSON.parse( '.123e3' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
@@ -48,13 +45,13 @@ describe('Numbers', function () {
 
 	it('Decimal ending prematurely (throws)', function () {
 		expect(function () {
-			JSON6.parse( '14g' );
+			JSON.parse( '14g' );
 		}).to.throw(Error);
 	});
 
 	it('Decimal with bad scientific notation (throws)', function () {
 		expect(function () {
-			JSON6.parse( '1ee' );
+			JSON.parse( '1ee' );
 		}).to.throw(Error);
 	});
 
@@ -62,7 +59,7 @@ describe('Numbers', function () {
 		const n = .123e+3;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '.123e+3' );
+		const result = JSON.parse( '.123e+3' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
@@ -72,7 +69,7 @@ describe('Numbers', function () {
 		const n = .123e-3;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '.123e-3' );
+		const result = JSON.parse( '.123e-3' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
@@ -82,16 +79,29 @@ describe('Numbers', function () {
 		const n = 0x123;
 		//console.log( "typeof( n ) =", typeof n, n );
 
-		const result = JSON6.parse( '0x123' );
+		const result = JSON.parse( '0x123' );
 		//console.log( "typeof( result ) =", typeof result, result );
 
 		expect(result).to.equal(n);
 	});
 
+	it('Hexadecimal 2', function () {
+		const n = 0x1af;
+		//console.log( "typeof( n ) =", typeof n, n );
+
+		const result = JSON.parse( '0x1af' );
+		//console.log( "typeof( result ) =", typeof result, result );
+
+		expect(result).to.equal(n);
+	});
+
+	/**
+	 * @param {string} string
+	 */
 	function failSuccess( string ) {
 		it('Fails with "' + string + '"', function () {
 			expect(function () {
-				JSON6.parse( string );
+				JSON.parse( string );
 			}).to.throw(Error);
 		});
 	}

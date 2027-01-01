@@ -1,8 +1,15 @@
 'use strict';
+const { expect } = require( 'chai' );
 const sack = require( "../.." );
 const JSON6 = sack.JSON6;
 
 describe('String escapes', function () {
+	describe('Byte order mark', function () {
+	  it('Does not parses byte order mark', function () {
+		  const result = JSON6.parse( '"abc"\uFEFF' );
+		  expect(result).to.equal('abc');
+	  });
+	});
 	describe('Octal escapes', function () {
 		it('Does not parses string octal escape', function () {
 			const result = JSON6.parse( '"\\056"' );
@@ -60,6 +67,10 @@ describe('String escapes', function () {
 		it('\\f', function () {
 			const result = JSON6.parse( '"\\f"' );
 			expect(result).to.equal('\f');
+		});
+		it('\\v', function () {
+			const result = JSON6.parse( '"\\v"' );
+			expect(result).to.equal('\v');
 		});
 		it('Should throw with string closing without successor to backslash', function () {
 			expect(function () {

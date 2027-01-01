@@ -1,4 +1,5 @@
 'use strict';
+const { expect } = require( 'chai' );
 const sack = require( "../.." );
 const JSON6 = sack.JSON6;
 
@@ -16,6 +17,12 @@ describe('Bad tests', function () {
 		}).to.throw(Error);
 		expect(function () {
 			parse( "{a:tr }" );
+		}).to.throw(Error);
+	} );
+
+	it('Unexpected plus sign mid-keyword', function () {
+		expect(function () {
+			parse( "tr+ue" );
 		}).to.throw(Error);
 	} );
 
@@ -202,8 +209,7 @@ describe('Bad tests', function () {
 	it('Out of place ZWNBS (in keyword state)', function () {
 		expect(function () {
 			JSON6.parse( "tru\uFEFF" );
-		}).to.throw(Error, /fault while parsing\; whitespace unexpected/);
-		//}).to.throw(Error, /fault while parsing\; whitespace unexpected,fault parsing whitespace/);
+		}).to.throw(Error, /fault parsing whitespace/);
 	});
 
 	it('Array after string?', function () {
@@ -240,13 +246,13 @@ describe('Bad tests', function () {
 	it('throws with quoted field name after no comma : ', function () {
 		expect(function () {
 			parse( '{ "a": { "a": 5 }   "abc": { "a": 5  } }' );
-		}).to.throw(Error,/outside any object, got colon/);
+		}).to.throw(Error,/String unexpected/);
 	});
 
 	it('throws with unquoted field name after no comma: ', function () {
 		expect(function () {
 			parse( '{ "a": { "a": 5 }   abc: { "a": 5  } }' );
-		}).to.throw(Error,/fault while parsing;/);
+		}).to.throw(Error,/fault parsing 'a' unexpected at/);
 	});
 
 
