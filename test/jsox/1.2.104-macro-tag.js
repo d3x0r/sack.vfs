@@ -26,11 +26,23 @@ describe('Added in 1.2.104 Macro Tags', function () {
 
 	} );
 
+	// The space breaks the macro tag: at the root, whitespace ends a token outright,
+	// so `vec` is the first token and `{x,y}` begins a second one -- which is a fault,
+	// being an object of field names with no values.  parse() returns the first token
+	// and does not read on, so the fault is only visible through begin().  This used to
+	// assert the array, and passed only because this parser carried the tag across the
+	// space; the test said as much itself ("This is a false success").  jsox.js parses
+	// the whole input before returning, so there it throws instead -- its own copy of
+	// this test asserts that.  Both agree the space breaks the tag; they differ in
+	// whether parse() looks past the value it returns.
 	it( 'handles macro tags (with space)', function() {
-		console.log( "This is a false success..." );
-                const object = JSOX.parse( "vec {x,y} [vec{0,0}, vec{1,1}]" );
-                //console.log( "object is:", object);//[{0,0},{1,1}]
-                expect(object).to.deep.equal( [{x:0,y:0},{x:1,y:1}] );
+                expect( JSOX.parse( "vec {x,y} [vec{0,0}, vec{1,1}]" ) ).to.equal( "vec" );
+                const seen = [];
+                expect( function() {
+                        const parser = JSOX.begin( v => seen.push( v ) );
+                        parser.write( "vec {x,y} [vec{0,0}, vec{1,1}]" );
+                } ).to.throw( Error );
+                expect( seen ).to.deep.equal( [ "vec" ] );
 
 	} );
 

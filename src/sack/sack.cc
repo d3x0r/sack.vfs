@@ -75443,6 +75443,16 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 /*FF*/
 					if( c == 32 || c == 13 || c == 10 || c == 9 || c == 11 || c == 12 || c == 0xFEFF || c == 0x2028 || c == 0x2029 ) {
 						state->word = JSOX_WORD_POS_AFTER_FIELD;
+						// An unquoted token takes its whitespace here rather than at the whitespace case
+						// below, which is where a closing quote ends up -- so the root completion that
+						// case does was never reached for one.  At the root whitespace ends the token
+						// outright, there being no brackets to frame it; without that the string stayed
+						// held and the next character took it for a class tag, so `a "b"` was the single
+						// token "b" where jsox.js gives two, "a" and "b", and parse() returns the first.
+						// `a {x:1}` and `a [1]` went the same way.  Inside a container there is no such
+						// completion, so `[a "b"]` is still a tag and its payload.
+						if( state->parse_context == JSOX_CONTEXT_UNKNOWN )
+							state->completed = TRUE;
 						break;
 					}
 					if( state->word == JSOX_WORD_POS_AFTER_FIELD
@@ -76200,7 +76210,11 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				goto gatherStringInput;
 			// got a completed value; skip out
 			if( state->completed ) {
-				if( state->word == JSOX_WORD_POS_END || state->completedString ) {
+				// JSOX_WORD_POS_AFTER_FIELD is where whitespace leaves an unquoted token; the
+				// value has been delivered, so the word goes back with it.
+				if( state->word == JSOX_WORD_POS_END
+				   || state->word == JSOX_WORD_POS_AFTER_FIELD
+				   || state->completedString ) {
 					state->word = JSOX_WORD_POS_RESET;
 				}
 				break;
