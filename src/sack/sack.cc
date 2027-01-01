@@ -71299,7 +71299,33 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 			}
 		}
 		if( c == start_c ) {
-			if( state->escape ) { ( *mOut++ ) = c; state->escape = FALSE; }
+			if( state->escape ) {
+				// An escape the closing quote cut short.  json6.js names which kind it was;
+				// here the quote was stored as escaped content and the string ran to the end
+				// of the document, so all three arrived as the caller's "End of string fail."
+				// -- `"\\u{00F"` among them.
+				if( state->stringHex || state->stringUnicode ) {
+					if( !state->pvtError ) state->pvtError = VarTextCreate();
+					vtprintf( state->pvtError, "%s '%s' unexpected at %" _size_f " (near '%*.*s[%s]%s') [%" _size_f ":%" _size_f "]"
+						, state->stringHex ? "Incomplete hexidecimal sequence"
+						: state->unicodeWide ? "Incomplete long unicode sequence"
+						: "Incomplete unicode sequence"
+						, json6_runeText( state, c ), (size_t)( ( *msg_input ) - msg )
+						, (int)( ( n > 3 ) ? 3 : n ), (int)( ( n > 3 ) ? 3 : n )
+						, msg + ( ( n > 3 ) ? n - 3 : 0 )
+						, json6_runeText( state, c )
+						, ( *msg_input )
+						, state->line, state->col
+						);
+					status = -1;
+					state->stringHex = FALSE;
+					state->stringUnicode = FALSE;
+					state->unicodeWide = FALSE;
+					state->escape = FALSE;
+					break;
+				}
+				( *mOut++ ) = c; state->escape = FALSE;
+			}
 			else if( c == start_c ) {
 				status = 1;
 				break;
@@ -71320,11 +71346,11 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 				else if( c >= 'a' && c <= 'f' ) state->hex_char += ( c - 'a' ) + 10;
 				else {
 					if( !state->pvtError ) state->pvtError = VarTextCreate();
-					vtprintf( state->pvtError, "(escaped character, parsing hex of \\u) fault while parsing; '%s' unexpected at %" _size_f " (near %*.*s[%s]%s) [%" _size_f ":%" _size_f "]", json6_runeText( state, c ), n
+					vtprintf( state->pvtError, "(escaped character, parsing hex of \\u) '%s' unexpected at %" _size_f " (near '%*.*s[%s]%s') [%" _size_f ":%" _size_f "]", json6_runeText( state, c ), (size_t)( ( *msg_input ) - msg )
 						, (int)( ( n > 3 ) ? 3 : n ), (int)( ( n > 3 ) ? 3 : n )
-						, ( *msg_input ) - ( ( n > 3 ) ? 3 : n )
+						, msg + ( ( n > 3 ) ? n - 3 : 0 )
 						, json6_runeText( state, c )
-						, ( *msg_input ) + 1
+						, ( *msg_input )
 					, state->line, state->col
 // fault
 					);
@@ -71345,11 +71371,15 @@ static int gatherString6(struct json_parse_state *state, CTEXTSTR msg, CTEXTSTR 
 					else if( c >= 'a' && c <= 'f' ) state->hex_char += ( c - 'a' ) + 10;
 					else {
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "(escaped character, parsing hex of \\x) fault while parsing; '%s' unexpected at %" _size_f " (near %*.*s[%s]%s) [%" _size_f ":%" _size_f "]", json6_runeText( state, c ), n
-							, (int)( ( n>3 ) ? 3 : n ), (int)( ( n>3 ) ? 3 : n )
-							, ( *msg_input ) - ( ( n>3 ) ? 3 : n )
+						vtprintf( state->pvtError, "(escaped character, parsing hex of %s) '%s' unexpected at %" _size_f " (near '%*.*s[%s]%s') [%" _size_f ":%" _size_f "]"
+							// this branch gathers the hex of both, and named \x for either: json6.js
+							// picks by which one is being read, so "\ug" reported \x.
+							, state->stringUnicode ? "\\u" : "\\x"
+							, json6_runeText( state, c ), (size_t)( ( *msg_input ) - msg )
+							, (int)( ( n > 3 ) ? 3 : n ), (int)( ( n > 3 ) ? 3 : n )
+							, msg + ( ( n > 3 ) ? n - 3 : 0 )
 							, json6_runeText( state, c )
-							, ( *msg_input ) + 1
+							, ( *msg_input )
 						, state->line, state->col
 // fault
 						);
@@ -71859,6 +71889,24 @@ int json6_parse_add_data( struct json_parse_state *state
 						// but gatherString now just gathers all strings
 					case '"':
 					case '\'':
+						// `{A': 3}` -- a quote part-way through an unquoted field name.  The quote
+						// opened a string of its own, which then ran to the end of the document, so this
+						// came back as "Incomplete string at end of document"; json6.js says which of the
+						// two it is here.
+						if( state->word != WORD_POS_RESET ) {
+							if( !state->pvtError ) state->pvtError = VarTextCreate();
+							vtprintf( state->pvtError, "fault while parsing; quote not at start of field name '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+								, json6_runeText( state, c ), state->n, state->line, state->col );
+							state->status = FALSE;
+							break;
+						}
+						if( state->val.value_type != VALUE_UNSET ) {
+							if( !state->pvtError ) state->pvtError = VarTextCreate();
+							vtprintf( state->pvtError, "String begin after previous value '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+								, json6_runeText( state, c ), state->n, state->line, state->col );
+							state->status = FALSE;
+							break;
+						}
 						state->val.string = output->pos;
 						state->gatheringString = TRUE;
 						state->gatheringStringFirstChar = c;
@@ -71906,7 +71954,7 @@ int json6_parse_add_data( struct json_parse_state *state
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
 	// fault
-						vtprintf( state->pvtError, "fault while parsing; whitespace unexpected at %" _size_f "  %" _size_f ":%" _size_f, state->n, state->line, state->col );
+						vtprintf( state->pvtError, "fault parsing whitespace '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, json6_runeText( state, c ), state->n, state->line, state->col );
 						// skip whitespace
 						//n++;
 						//lprintf( "whitespace skip..." );
@@ -71935,6 +71983,13 @@ int json6_parse_add_data( struct json_parse_state *state
 					// but gatherString now just gathers all strings
 				case '"':
 				case '\'':
+					if( state->val.value_type != VALUE_UNSET ) {
+						if( !state->pvtError ) state->pvtError = VarTextCreate();
+						vtprintf( state->pvtError, "String unexpected '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+							, json6_runeText( state, c ), state->n, state->line, state->col );
+						state->status = FALSE;
+						break;
+					}
 					state->val.string = output->pos;
 					state->gatheringString = TRUE;
 					state->gatheringStringFirstChar = c;
@@ -71995,7 +72050,7 @@ int json6_parse_add_data( struct json_parse_state *state
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
 	// fault
-						vtprintf( state->pvtError, "fault while parsing; whitespace unexpected at %" _size_f "  %" _size_f ":%" _size_f, state->n, state->line, state->col );
+						vtprintf( state->pvtError, "fault parsing whitespace '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, json6_runeText( state, c ), state->n, state->line, state->col );
 					}
 					// skip whitespace
 					//n++;
@@ -72009,7 +72064,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 								, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72019,7 +72074,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72031,7 +72086,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72050,7 +72105,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72064,7 +72119,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72075,7 +72130,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72087,7 +72142,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72102,7 +72157,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72114,7 +72169,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72125,7 +72180,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72135,7 +72190,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72145,7 +72200,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72156,7 +72211,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72166,7 +72221,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72185,7 +72240,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					else {
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f
 							, json6_runeText( state, c ), state->n, state->line, state->col );
 // fault
 					}
@@ -72390,7 +72445,7 @@ int json6_parse_add_data( struct json_parse_state *state
 						// fault, illegal characer
 						state->status = FALSE;
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
-						vtprintf( state->pvtError, "fault parsing '%s' unexpected %" _size_f " (near %*.*s[%s]%s) [%" _size_f ":%" _size_f "]", json6_runeText( state, c ), state->n
+						vtprintf( state->pvtError, "fault parsing '%s' unexpected at %" _size_f " (near '%*.*s[%s]%s') [%" _size_f ":%" _size_f "]", json6_runeText( state, c ), state->n
 							, (int)((state->n > 4) ? 3 : (state->n-1)), (int)((state->n > 4) ? 3 : (state->n-1))
 							, input->buf + state->n - ((state->n > 3) ? 3 : state->n)
 							, json6_runeText( state, c )
