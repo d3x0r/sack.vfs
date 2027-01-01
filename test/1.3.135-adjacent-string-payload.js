@@ -50,6 +50,29 @@ describe( 'Added in 1.3.135 - a string adjacent to its payload', function () {
 		expect( JSOX.parse( 'hue"123"' ) ).to.be.an.instanceof( Hue );
 		expect( JSOX.parse( '[hue 123]' )[0] ).to.be.an.instanceof( Hue );
 	} );
+	it( 'takes a solitary solidus as the payload\'s first character', function () {
+		// `/` only opens a comment when '*' or '/' follows it, so it is an ordinary token
+		// character otherwise -- and the token ahead of it has ended, so it begins the
+		// payload.  recoverIdent() appends it before the character after it is dispatched,
+		// which is why the promote has to happen first.
+		expect( JSOX.parse( '"a"/x' ) ).to.equal( "/x" );
+		expect( JSOX.parse( '["a"/x]' ) ).to.deep.equal( [ "/x" ] );
+		expect( JSOX.parse( '{k:"a"/x}' ) ).to.deep.equal( { k: "/x" } );
+		// the spaced forms, which say the same thing
+		expect( JSOX.parse( '["a" /x]' ) ).to.deep.equal( [ "/x" ] );
+		expect( JSOX.parse( '[a /b]' ) ).to.deep.equal( [ "/b" ] );
+	} );
+	it( 'leaves a solidus inside a token alone', function () {
+		expect( JSOX.parse( 'a/x' ) ).to.equal( "a/x" );
+		expect( JSOX.parse( '[a/b]' ) ).to.deep.equal( [ "a/b" ] );
+		expect( JSOX.parse( 'www.example.com/file.name' ) ).to.equal( "www.example.com/file.name" );
+	} );
+	it( 'faults on a solidus payload in a field name', function () {
+		// as `{"a" b:2}` does -- a field name is one token
+		expect( ()=>JSOX.parse( '{"a"/x:2}' ) ).to.throw( Error );
+		expect( ()=>JSOX.parse( '{"a" /x:2}' ) ).to.throw( Error );
+		expect( ()=>JSOX.parse( '{a /b:1}' ) ).to.throw( Error );
+	} );
 	it( 'is a comment, not a token, between the two', function () {
 		expect( JSOX.parse( '"a"/*c*/1' ) ).to.equal( "1" );
 	} );

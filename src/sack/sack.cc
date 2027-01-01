@@ -74383,6 +74383,39 @@ int recoverIdent( struct jsox_parse_state *state, struct jsox_output_buffer* out
 	}
 	return 0;
 }
+// The promote the default case does when a token already collected is followed by
+// another with nothing between them: the first becomes the class tag and the second's
+// text starts after its nul.  Only the solidus path calls this -- recoverIdent() appends
+// the character itself, so there the promote has to happen before it is called, where the
+// default case does its own inline and goes on to collect the character.
+// FALSE means it faulted: a field name is one token and has no payload to carry, and at
+// most two tokens may be adjacent.
+static LOGICAL promoteTagForPayload( struct jsox_parse_state *state, struct jsox_output_buffer *output, TEXTRUNE c ) {
+	if( state->parse_context == JSOX_CONTEXT_OBJECT_FIELD
+	   && state->objectContext != JSOX_OBJECT_CONTEXT_CLASS_VALUE ) {
+		state->status = FALSE;
+		if( !state->pvtError ) state->pvtError = VarTextCreate();
+// fault
+		vtprintf( state->pvtError, "unquoted spaces between stings; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, jsox_runeText( state, c ), state->n, state->line, state->col );
+		return FALSE;
+	}
+	if( state->val.className ) {
+		state->status = FALSE;
+		if( !state->pvtError ) state->pvtError = VarTextCreate();
+// fault
+		vtprintf( state->pvtError, "too many strings in a row; fault while parsing; '%s' unexpected at %" _size_f "  %" _size_f ":%" _size_f, jsox_runeText( state, c ), state->n, state->line, state->col );
+		return FALSE;
+	}
+   // terminate the tag before the payload starts
+	( *output->pos++ ) = 0;
+	state->val.className = state->val.string;
+	state->val.classNameLen = state->val.stringLen;
+	state->val.string = output->pos;
+	state->val.stringLen = 0;
+	state->word = JSOX_WORD_POS_END;
+	state->completedString = FALSE;
+	return TRUE;
+}
 // Two values with nothing between them.  The only legal adjacency is a class tag --
 // `Tag{...}`, `Tag[...]`, `Tag"..."` -- where the leading part is an identifier or quoted
 // string.  A number or a keyword can be neither: neither can name a class, and neither can
@@ -74885,8 +74918,24 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 					// neither '/' nor '*', so this branch cannot be re-entered --
 					// re-dispatching the solidus itself would spin here.
 					state->comment = 0;
-					// the solidus is part of the token now, so the closing quote's one-character
-					// reach ends here -- this character is dispatched below and must not promote
+					// The solidus is a token character, and a closing quote ahead of it ended that
+					// token as surely as a space would -- so the solidus begins the payload.
+					// recoverIdent() appends it at output->pos, which is already past the string's
+					// own nul, so the promote has to happen before it is called or the nul lands
+					// inside the value: `"a"/x` gave "a\0/x" where the JS library concatenated to
+					// "a/x".  Both now read the payload, "/x".
+					// The same three states the default case promotes on, since this is the same
+					// split with a solidus starting the payload: whitespace ended the token
+					// (AFTER_FIELD), a closing quote ended it (sawQuoteEnd), or a delimiter did
+					// (a completed string with the word back at reset).  `["a" /x]` and
+					// `{"a"/x:2}` carried the nul into the value the same way.
+					if( state->val.value_type == JSOX_VALUE_STRING
+					   && ( state->word == JSOX_WORD_POS_AFTER_FIELD
+					      || sawQuoteEnd
+					      || ( state->completedString && state->word == JSOX_WORD_POS_RESET ) ) )
+						if( !promoteTagForPayload( state, output, c ) ) break;
+					// the solidus is part of the token from here, so the reach ends: this character
+					// is dispatched below and must not promote a second time
 					state->quotedStringClosed = FALSE;
 					sawQuoteEnd = FALSE;
 					recoverIdent( state, output, '/' );
