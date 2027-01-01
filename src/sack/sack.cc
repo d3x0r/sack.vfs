@@ -71686,7 +71686,7 @@ int json6_parse_add_data( struct json_parse_state *state
 			case '[':
 				if( state->parse_context == CONTEXT_OBJECT_FIELD || state->val.value_type != VALUE_UNSET ) {
 					if( !state->pvtError ) state->pvtError = VarTextCreate();
-					vtprintf( state->pvtError, "Fault while parsing; unexpected '%s'" JSON6_NEAR_FMT, json6_runeText( state, c ), JSON6_NEAR_ARGS );
+					vtprintf( state->pvtError, "Unexpected array open after previous value '%s'" JSON6_NEAR_FMT, json6_runeText( state, c ), JSON6_NEAR_ARGS );
 					state->status = FALSE;
 					break;
 				}
@@ -71730,6 +71730,15 @@ int json6_parse_add_data( struct json_parse_state *state
 					if( state->val.name ) {
 						if( !state->pvtError ) state->pvtError = VarTextCreate();
 						vtprintf( state->pvtError, "two names single value?" );
+					}
+					// No field name was gathered at all: `{:1}`.  A NULL name is how an element with
+					// no name of its own is marked, so the value came back under the element index
+					// instead -- `{:1}` was {"0":1} where json6.js gives {"":1}, and `{:1,:2}` was two
+					// keys rather than one.  (nameLen was also computed off the NULL.)  An empty name
+					// is still a name; point it at a terminator of its own.
+					if( !state->val.string ) {
+						state->val.string = output->pos;
+						(*output->pos++) = 0;
 					}
 					state->val.name = state->val.string;
 					state->val.nameLen = ( output->pos - state->val.string ) - 1;
@@ -72035,11 +72044,12 @@ int json6_parse_add_data( struct json_parse_state *state
 					if( state->status ) {
 						state->val.value_type = VALUE_STRING;
 						state->word = WORD_POS_END;
-						if( state->complete_at_end ) {
-							if( state->parse_context == CONTEXT_UNKNOWN ) {
-								state->completed = TRUE;
-							}
-						}
+						// A value at the top of the document is finished when the text runs out or a
+						// space follows it, which is what the check at the end of the buffer does for
+						// every other kind of value.  Finishing a string at its closing quote instead
+						// broke out of the loop with the rest of the document unread, so `"a"1`,
+						// `"a""b"`, `"a"{}` and `"a"x` all came back as just "a" -- a whole document
+						// parse returning its first value and dropping whatever followed it.
 					}
 					break;
 				case '\n':
@@ -72253,6 +72263,12 @@ int json6_parse_add_data( struct json_parse_state *state
 					break;
 					//
 					//----------------------------------------------------------
+				// json6.js takes '+' for a sign, as it does '-'; here it was the first character
+				// of the number token instead, so anything but a digit after it faulted inside the
+				// number gatherer -- `+true`, `+[1]`, `+NaN`, `++1`, `+-1` and `+ 1` all did --
+				// and `+0x10` could not be read at all, the radix prefix no longer being at the
+				// start of the token.  Only '-' flips the sign.
+				case '+':
 				case '-':
 					if( state->word == WORD_POS_RESET ) {
 						if( state->val.value_type != VALUE_UNSET ) {
@@ -72260,7 +72276,7 @@ int json6_parse_add_data( struct json_parse_state *state
 							break;
 						}
 						state->signSeen = TRUE;
-						state->negative = !state->negative;
+						if( c == '-' ) state->negative = !state->negative;
 					}
 					else {
 						state->status = FALSE;
@@ -72271,7 +72287,7 @@ int json6_parse_add_data( struct json_parse_state *state
 					}
 					break;
 				default:
-					if( (c >= '0' && c <= '9') || (c == '+') || (c == '.') )
+					if( ( c >= '0' && c <= '9' ) || ( c == '.' ) )
 					{
 						LOGICAL fromDate;
  // to unwind last character past number.
