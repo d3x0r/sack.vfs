@@ -72945,7 +72945,7 @@ enum jsox_parse_object_context_modes {
 /*
 #define JSOX_RESET_VAL()  {	  val.value_type = JSOX_VALUE_UNSET;	 val.contains = NULL;	              val._contains = NULL;	             val.name = NULL;	                  val.string = NULL;	                val.className = NULL;	             negative = FALSE; }
 */
-#define JSOX_RESET_STATE_VAL()  {	  state->val.value_type = JSOX_VALUE_UNSET;	 state->val.contains = NULL;	              state->val._contains = NULL;	             state->val.name = NULL;	                  state->val.string = NULL;	                state->val.className = NULL;	             state->completedString = FALSE;	          state->signPending = FALSE;	              state->negative = FALSE; }
+#define JSOX_RESET_STATE_VAL()  {	  state->val.value_type = JSOX_VALUE_UNSET;	 state->val.contains = NULL;	              state->val._contains = NULL;	             state->val.name = NULL;	                  state->val.string = NULL;	                state->val.className = NULL;	             state->completedString = FALSE;	          state->quotedStringClosed = FALSE;	       state->signPending = FALSE;	              state->negative = FALSE; }
 struct jsox_input_buffer {
       // prior input buffer
 	char const * buf;
@@ -73070,6 +73070,12 @@ struct jsox_parse_state {
 	LOGICAL complete_at_end;
 	LOGICAL gatheringString;
 	LOGICAL completedString;
+	// Set where the closing quote of a value string lands, and cleared by the next
+	// character processed, so exactly one character sees it: "a quoted string just
+	// ended and nothing has been collected since".  completedString alone is too
+	// broad -- it stays set through the whitespace and separators that follow -- and
+	// the word is JSOX_WORD_POS_END here, a state dozens of other tokens share.
+	LOGICAL quotedStringClosed;
 	TEXTRUNE gatheringStringFirstChar;
 	TEXTRUNE gatheringCodeLastChar;
 	int codeDepth;
@@ -74795,6 +74801,8 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				if( state->status ) {
 					state->val.value_type = JSOX_VALUE_STRING;
 					state->completedString = TRUE;
+					// the quote closed in this write(), so it still reaches the next character
+					state->quotedStringClosed = TRUE;
 				}
 			}
 			else {
@@ -74829,6 +74837,12 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 			LOGICAL sawSignPending;
 			sawSignPending = state->signPending;
 			state->signPending = FALSE;
+			// The same one-character reach for a closing quote: `"a"1` has to know that the
+			// string ended at the character before this one and nothing has been collected
+			// since.  Declared separately for the reason above.
+			LOGICAL sawQuoteEnd;
+			sawQuoteEnd = state->quotedStringClosed;
+			state->quotedStringClosed = FALSE;
 			state->col++;
 			newN = input->pos - input->buf;
 			if( newN > input->size ) {
@@ -74855,6 +74869,9 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				break;
 			}
 			if( state->comment ) {
+				// a comment is not a token, so the closing quote still reaches the character
+				// that follows it: `"a"/*c*/1` reads as `"a"1` does
+				state->quotedStringClosed = sawQuoteEnd;
 				jsox_countLine( state, c, input->pos, input->buf + input->size );
 				if( state->comment == 1 ) {
 					if( c == '*' ) { state->comment = 3; continue; }
@@ -74868,6 +74885,10 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 					// neither '/' nor '*', so this branch cannot be re-entered --
 					// re-dispatching the solidus itself would spin here.
 					state->comment = 0;
+					// the solidus is part of the token now, so the closing quote's one-character
+					// reach ends here -- this character is dispatched below and must not promote
+					state->quotedStringClosed = FALSE;
+					sawQuoteEnd = FALSE;
 					recoverIdent( state, output, '/' );
 				}
 				if( state->comment == 2 ) {
@@ -74907,10 +74928,10 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 			{
 			case '#':
  // pretend this is the second slash.
-				if( !state->comment ) state->comment = 2;
+				if( !state->comment ) { state->comment = 2; state->quotedStringClosed = sawQuoteEnd; }
 				break;
 			case '/':
-				if( !state->comment ) state->comment = 1;
+				if( !state->comment ) { state->comment = 1; state->quotedStringClosed = sawQuoteEnd; }
 				break;
 			case '{':
 				if( atComplexNameStart( state ) ) {
@@ -75415,6 +75436,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 				// whitespace has ended it, a following token is a payload here just the same.
 				if( state->val.value_type == JSOX_VALUE_STRING
 				   && ( !state->completedString
+				   || sawQuoteEnd
 				   || state->word == JSOX_WORD_POS_AFTER_FIELD
 				   || state->word == JSOX_WORD_POS_RESET ) ) {
 					// already faulted to a string?
@@ -75455,7 +75477,15 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 							state->completed = TRUE;
 						break;
 					}
+					// sawQuoteEnd is the adjacent form, `"a"1`: the quote that just closed leaves
+					// the word at JSOX_WORD_POS_END, which is in neither test below, so the
+					// character fell past this block to the generic collector -- which writes at
+					// output->pos, already past the string's terminator, and produced "a\0 1".
+					// Widening the tests to the word itself is not the same thing: END is where
+					// keywords, numbers and closed containers land too, and doing that broke the
+					// tagged-object and reference forms.  This flag reaches exactly one character.
 					if( state->word == JSOX_WORD_POS_AFTER_FIELD
+					   || sawQuoteEnd
 					   || ( state->completedString && state->word == JSOX_WORD_POS_RESET ) ) {
 						if( state->parse_context == JSOX_CONTEXT_OBJECT_FIELD
 						   && state->objectContext != JSOX_OBJECT_CONTEXT_CLASS_VALUE ) {
@@ -75713,6 +75743,7 @@ int jsox_parse_add_data( struct jsox_parse_state *state
 					if( state->status ) {
 						state->val.value_type = JSOX_VALUE_STRING;
 						state->completedString = TRUE;
+						state->quotedStringClosed = TRUE;
 						state->word = JSOX_WORD_POS_END;
 						if( state->complete_at_end ) {
 							if( state->parse_context == JSOX_CONTEXT_UNKNOWN ) {
